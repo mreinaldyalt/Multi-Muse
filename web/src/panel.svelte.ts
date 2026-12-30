@@ -11,6 +11,9 @@ export function connect() {
   events.onmessage = (e) => {
     const next = JSON.parse(e.data) as Snapshot
     if (panel.data && localStorage.getItem('notif') === '1') announce(panel.data, next)
+    // A page from the version before would not fit the new program.
+    if (panel.data && panel.data.update.version !== next.update.version) return location.reload()
+    if (panel.data && next.settings.updateNotify && next.update.phase === 'ready' && panel.data.update.phase !== 'ready' && document.hidden && Notification.permission === 'granted') new Notification('Multi Muse', { body: `Versi ${next.update.next} siap. Mulai ulang untuk memakainya`, tag: 'pembaruan' })
     panel.data = next
     panel.online = true
   }

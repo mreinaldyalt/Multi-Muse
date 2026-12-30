@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ask, csv, save, saveCookies, say, type Settings, type Snapshot } from './panel.svelte.ts'
+  import { ask, csv, save, saveCookies, say, when, type Settings, type Snapshot } from './panel.svelte.ts'
 
   let { data }: { data: Snapshot } = $props()
   const PACES: [Settings['pace'], string, string][] = [
@@ -31,6 +31,17 @@
     if (!r?.rows.length) return say('Belum ada riwayat kuota')
     save('riwayat-kuota.csv', csv([['Waktu', 'Akun', 'Terpakai (%)', 'Tambahan terpakai (%)'], ...r.rows.map((x) => [new Date(x.at).toLocaleString('sv-SE'), data.accounts.find((a) => a.id === x.id)?.name ?? 'Akun terhapus', x.weekly ?? '', x.extraUsed ?? ''])]))
   }
+  const UPDATES = [
+    ['updateDownload', 'Unduh pembaruan otomatis', 'Di latar, saat program dibuka dan tiap 6 jam'],
+    ['updateRestart', 'Mulai ulang otomatis', 'Setelah terunduh, saat komputer tidak dipakai selama satu menit'],
+    ['updateNotify', 'Beri tahu saat pembaruan siap', 'Muncul di atas halaman dengan tombol mulai ulang'],
+  ] as const
+  const u = $derived(data.update)
+  let blocked = $state('')
+  async function restart() {
+    const r = await ask<{ why: string }>('update/restart', { force: !!blocked })
+    if (r) { blocked = r.why; say(r.why || 'Memulai ulang ke versi baru', !!r.why) }
+  }
   const set = (patch: Partial<Settings>) => ask('settings', patch)
 </script>
 
@@ -60,8 +71,12 @@
   <div class="vault"><input id="sandi" type="password" autocomplete="new-password" aria-label="Kata sandi cadangan" placeholder="Kata sandi, minimal 8 huruf" bind:value={password} />
     {#if restoring}<button class="main" disabled={working || !password} onclick={restore}>Pulihkan {restoring.name}</button><button onclick={() => (restoring = null)}>Batal</button>
     {:else}<button disabled={working || password.length < 8 || !data.accounts.length} onclick={backup}>Buat cadangan</button><label class="open"><input id="cadangan" type="file" accept=".mmbackup" onchange={(e) => (restoring = e.currentTarget.files?.[0] ?? null)} />Pulihkan dari berkas</label>{/if}</div>
+  <h2>Pembaruan</h2>
+  <div class="row"><span><b>Versi {u.version}</b><small>{u.phase === 'checking' ? 'Memeriksa' : u.phase === 'downloading' ? `Mengunduh versi ${u.next}, ${u.progress}%` : u.phase === 'ready' ? `Versi ${u.next} siap dipakai` : u.phase === 'available' ? `Versi ${u.next} tersedia` : u.phase === 'failed' ? u.reason : u.checkedAt ? `Sudah yang terbaru. Dicek ${when(u.checkedAt)}` : ''}</small></span>
+    {#if u.phase === 'ready'}<button class="main" onclick={restart}>{blocked ? 'Tetap mulai ulang' : 'Mulai ulang'}</button>{:else}<button disabled={u.phase === 'checking' || u.phase === 'downloading'} onclick={() => ask('update/look')}>{u.phase === 'available' ? 'Unduh' : 'Cek pembaruan'}</button>{/if}</div>
+  {#each UPDATES as [key, label, hint]}<div class="row"><label for={key}><b>{label}</b><small>{hint}</small></label><input id={key} class="switch" type="checkbox" role="switch" checked={data.settings[key]} onchange={(e) => set({ [key]: e.currentTarget.checked })} /></div>{/each}
   <div class="row"><span><b>Matikan program</b><small>Menutup semua jendela Muse. Login tetap tersimpan</small></span><button onclick={() => ask('quit')}>Matikan</button></div>
-  <p class="soft about">{data.chrome.name} {data.chrome.version}</p>
+  <p class="about">Multi Muse dibuat dan dimiliki oleh <button class="link" onclick={() => ask('credit')}>@reinaldyalaratte</button>. Gratis, dilarang diperjualbelikan.</p>
 </section>
 
 <style>
@@ -75,5 +90,6 @@
   select { width: 180px; flex: none } .switch, button { flex: none }
   .pair, .vault { display: flex; flex-wrap: wrap; align-items: center; gap: 8px } .vault { padding-bottom: 16px } .vault input[type='password'] { width: 260px }
   .open { text-decoration: underline; text-underline-offset: 3px; cursor: pointer; padding: 0 6px } .open:focus-within { outline: 2px solid var(--ink) } .open input { position: absolute; width: 1px; height: 1px; opacity: 0 }
+  h2 { margin: 30px 0 8px } .link { display: inline; min-height: 0; padding: 0; border: 0; background: none !important; text-decoration: underline; text-underline-offset: 3px; font-weight: 600 }
   .about { padding-top: 14px; border-top: 1px solid var(--line); font-size: 13px }
 </style>

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { app, ask, connect, panel, show } from './panel.svelte.ts'
+  import { app, ask, connect, panel, say, show } from './panel.svelte.ts'
   import Accounts from './Accounts.svelte'
   import Activity from './Activity.svelte'
   import BatchView from './BatchView.svelte'
@@ -35,6 +35,15 @@
   const helpers = $derived((panel.data?.assistants ?? []).map((s) => ({ s, name: panel.data!.accounts.find((a) => a.id === s.account)?.name ?? '' })).slice(0, 2))
   const gb = (mb: number) => (mb / 1024).toLocaleString('id-ID', { maximumFractionDigits: 1 }) + ' GB'
 
+  const update = $derived(panel.data?.update)
+  let later = $state(''), blocked = $state('')
+  async function restart(force = false) {
+    const r = await ask<{ why: string }>('update/restart', { force })
+    if (!r) return
+    blocked = r.why
+    if (!r.why) say('Memulai ulang ke versi baru')
+  }
+
   function key(e: KeyboardEvent) {
     if (!e.altKey || e.ctrlKey || !/^[1-9]$/.test(e.key)) return
     const account = panel.data?.accounts[Number(e.key) - 1]
@@ -58,6 +67,7 @@
     <nav>
       {#each VIEWS as [key, label]}<a href="#{key}" aria-current={view === key ? 'page' : undefined}>{label}</a>{/each}
     </nav>
+    {#if update?.phase === 'downloading'}<span class="fetching" role="status">Mengunduh pembaruan {update.progress}%</span>{/if}
     {#if panel.data?.memory}
       {@const m = panel.data.memory}
       <span class={["memory", { low: m.freeMb < 800 }]} title="Perkiraan memori semua jendela Muse, dan sisa RAM komputer">Muse {gb(m.chromeMb)}, RAM sisa {gb(m.freeMb)}</span>
@@ -69,6 +79,10 @@
 
   {#if !panel.online && panel.data}
     <div class="offline" role="alert">Program berhenti. Jalankan lagi Multi Muse.exe, halaman ini akan tersambung sendiri.</div>
+  {/if}
+  {#if panel.online && update?.phase === 'ready' && panel.data?.settings.updateNotify && later !== update.next}
+    <div class="ready" role="status"><span>{blocked || `Versi ${update.next} siap dipakai${panel.data.settings.updateRestart ? '. Dimulai ulang sendiri saat komputer tidak dipakai' : ''}`}</span>
+      <button class="main" onclick={() => restart(!!blocked)}>{blocked ? 'Tetap mulai ulang' : 'Mulai ulang'}</button><button class="bare" onclick={() => { later = update!.next!; blocked = '' }}>Nanti</button></div>
   {/if}
   <main>
     {#if panel.data}
@@ -100,6 +114,8 @@
   .memory { color: var(--soft); white-space: nowrap }
   .helper { display: block; max-width: 150px; overflow: hidden; text-overflow: ellipsis } .helper + .helper { margin-left: -12px }
   .memory.low { color: var(--wait) }
+  .fetching { color: var(--soft); font-size: 13px; white-space: nowrap }
+  .ready { grid-row: 2; display: flex; align-items: center; gap: 10px; padding: 7px 20px 7px 28px; border-bottom: 1px solid var(--line); background: var(--side) } .ready span { margin-right: auto }
   .offline { grid-row: 2; padding: 9px 28px; background: var(--bad-bg); color: var(--bad) }
   main { grid-row: 3; overflow: auto }
   .drop { position: fixed; inset: 12px; display: grid; place-content: center; border: 2px dashed var(--ink); border-radius: 10px; background: color-mix(in srgb, var(--bg) 90%, transparent); font-size: 20px; font-weight: 600; pointer-events: none }

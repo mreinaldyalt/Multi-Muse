@@ -1,5 +1,18 @@
 # Multi Muse
 
+**Dibuat dan dimiliki oleh [@reinaldyalaratte](https://instagram.com/reinaldyalaratte).**
+**Gratis. Dilarang diperjualbelikan dalam bentuk apa pun, dan kredit ini dilarang dihapus.** Lihat [LICENSE](LICENSE).
+
+## Unduh
+
+1. Ambil `Multi-Muse-x.y.z.zip` dari [halaman rilis](https://github.com/mreinaldyalt/Multi-Muse/releases/latest).
+2. Ekstrak ke folder biasa, misalnya `D:\Multi Muse`. Jangan ke Program Files.
+3. Buka **Multi Muse.exe**. Butuh Windows 10 atau 11 dan Google Chrome. Kalau Windows menampilkan peringatan SmartScreen,
+   itu karena programnya tidak bertanda tangan digital: klik More info, lalu Run anyway.
+
+Setelah itu versi baru diunduh sendiri di latar dan dipakai setelah program dimulai ulang. Semuanya bisa diatur di
+**Pengaturan > Pembaruan**. Folder `data` tidak pernah disentuh pembaruan.
+
 Proyek pribadi, tidak terkait dengan Meta. Folder `data` (login, cookie, riwayat) tidak ikut di repo ini dan jangan pernah dibagikan.
 
 Banyak akun Muse di satu komputer, dikendalikan dari halaman `http://localhost:7788`.
@@ -7,7 +20,7 @@ Banyak akun Muse di satu komputer, dikendalikan dari halaman `http://localhost:7
 ## Menjalankan
 
 Klik dua kali **Multi Muse.exe**. Untuk membukanya dari Desktop, buat shortcut; berkas exe-nya harus tetap di folder ini. Multi Muse terbuka sebagai jendela aplikasi sendiri, dan Muse tampil di dalamnya.
-Butuh Windows, Google Chrome, dan Node.js 22.18 ke atas.
+Kalau dijalankan dari kode sumber, butuh juga Node.js 22.18 ke atas. Berkas di halaman rilis sudah membawanya.
 Program berhenti sendiri setelah jendelanya dan semua jendela Muse ditutup, atau lewat Pengaturan > Matikan.
 
 ## Memindahkan login dari HP

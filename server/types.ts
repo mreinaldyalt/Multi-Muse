@@ -48,6 +48,10 @@ export type Settings = {
   quotaEvery: number
   /** Bring back the auto approve accounts when the program starts. */
   resume: boolean
+  /** Fetch new versions by themselves; start again by itself to use one; say so when one is ready. */
+  updateDownload: boolean
+  updateRestart: boolean
+  updateNotify: boolean
   /** The groups accounts can belong to, in the order they are shown. */
   teams: string[]
 }
@@ -58,6 +62,11 @@ export type LogEntry = { at: number; account?: string; kind: LogKind; text: stri
 
 /** An account that runs others: what the user has it for, the group it is kept to ('' for every account), and where its small window was. */
 export type Assistant = { account: string; job: string; team: string; open: boolean; spot?: { left: number; top: number; width: number; height: number } }
+
+export type UpdateState = {
+  version: string; phase: 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'failed'; progress: number
+  next?: string; notes?: string; reason?: string; checkedAt?: number
+}
 
 /** A file kept for sending along. */
 export type StoredFile = { id: string; name: string; type: string; size: number; at: number }
@@ -106,6 +115,7 @@ export type Snapshot = {
   revs: { groups: number; batch: number; library: number }
   accounts: AccountView[]
   assistants: Assistant[]
+  update: UpdateState
   files: StoredFile[]
   settings: Settings
   log: LogEntry[]

@@ -114,6 +114,11 @@ export class Chrome {
     if (order) this.helper.stdin!.write(order + '\n')
     try { return await said } finally { if (answer) this.heard.delete(answer) }
   }
+  private asked = 0
+  /** A window for work is about to be made: it is kept off the taskbar from its very first moment. */
+  async expectWindow() { const n = ++this.asked; await this.window(`expect ${n}`, `expecting ${n}`) }
+  /** How long, in milliseconds, nobody has touched the keyboard or mouse; 0 when that is not known. */
+  async idle(): Promise<number> { const n = ++this.asked; return Number((await this.window(`idle ${n}`, `idle ${n}`))?.[0]) || 0 }
   /** Keeps the window of a new, still empty page above the others. */
   async floatWindow(targetId: string) {
     if (!this.helper) return

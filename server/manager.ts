@@ -332,6 +332,7 @@ export class Manager {
   }
 
   private async page(id: string, live: Live, url: string): Promise<string> {
+    await this.chrome.expectWindow()
     const { targetId } = await this.chrome.send('Target.createTarget', { url: 'about:blank', browserContextId: live.space, newWindow: true, windowState: 'minimized', background: true, focus: false })
     await this.dress(id, live, targetId)
     await this.chrome.nameWindow(targetId)
@@ -630,6 +631,7 @@ export class Manager {
       if (this.chrome.running && this.chrome.targets.size) {
         // Asked of a Chrome that is already up, a profile's window would show itself first.
         const { browserContextId } = await this.chrome.send('Target.createBrowserContext', {})
+        await this.chrome.expectWindow()
         await this.chrome.send('Target.createTarget', { url: this.home + '/guard', browserContextId, newWindow: true, windowState: 'minimized', background: true, focus: false })
       } else await this.chrome.open('Panel', this.home + '/guard', true)
       for (let i = 0; i < 60 && !this.guardTab(); i++) await sleep(100)
@@ -1001,6 +1003,18 @@ export class Manager {
     live.busy = probe.busy
     live.waiting = await live.approver.scan({ ...this.approvals(id, account, live), active: () => account.autoApprove })
     return { busy: live.busy, waiting: live.waiting, login: account.login }
+  }
+
+  /** Accounts where the user has written something that is not sent yet. */
+  async drafts(): Promise<string[]> {
+    const names = new Set<string>()
+    await Promise.all([...this.chrome.targets.values()].filter((t) => this.isMuse(t.url)).map(async (t) => {
+      const probe = await this.chrome.run<Probe>(t.targetId, SCRIPTS.probe).catch(() => null)
+      if (!probe?.draft) return
+      const id = [...this.live].find(([, l]) => l.context === t.browserContextId)?.[0]
+      names.add(this.store.account(id ?? '')?.name ?? 'chat asisten')
+    }))
+    return [...names]
   }
 
   /** How many pages out of sight the memory allows now. */

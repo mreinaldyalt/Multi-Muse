@@ -146,3 +146,12 @@ test('the panel can only use mouse, keys and text on a page, within limits', () 
   assert.deepEqual(input({ t: 'key', k: 'rawKeyDown', key: 'a', code: 'KeyA', vk: 65, mod: 2, text: 'a' }), ['Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: 2, autoRepeat: false }])
   assert.deepEqual(size('100', undefined, '9'), { width: 320, height: 800, scale: 2 })
 })
+
+test('versions are compared by number', async () => {
+  const { newer } = await import('../server/update.ts')
+  assert.ok(newer('1.10.0', '1.9.9'))
+  assert.ok(newer('v2.0.0', '1.9.9'))
+  assert.ok(!newer('1.1.0', '1.1.0'))
+  assert.ok(!newer('1.0.9', '1.1.0'))
+  assert.ok(!newer('', '1.1.0'))
+})

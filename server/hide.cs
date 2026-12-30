@@ -58,6 +58,30 @@ static class Hide {
   static int[] place; // in the panel's page: left, top, width, height; size of that page; then of Muse's own window the border and what is above its page
   static bool keys;
 
+  /** Until when a new window is taken to be one for work, and those treated so without being known yet. */
+  static int expected = Environment.TickCount - 1;
+  static readonly HashSet<IntPtr> guessed = new HashSet<IntPtr>();
+  [StructLayout(LayoutKind.Sequential)] struct Input { public int size; public uint at; }
+  [DllImport("user32")] static extern bool GetLastInputInfo(ref Input last);
+  [DllImport("user32")] static extern IntPtr GetAncestor(IntPtr window, uint which);
+
+  /** Just made and not in view yet. Hidden only once it shows, it would flash on the taskbar each time. */
+  static void Made(IntPtr window) {
+    if (expected - Environment.TickCount < 0 || GetAncestor(window, 2) != window) return;
+    var name = new StringBuilder(64);
+    GetClassName(window, name, 64);
+    if (!name.ToString().StartsWith("Chrome_WidgetWin_")) return;
+    guessed.Add(window);
+    SetLong(window, -20, new IntPtr((GetLong(window, -20).ToInt64() | 0x80) & ~0x40000L));
+    SetWindowRgn(window, CreateRectRgn(0, 0, 0, 0), false);
+  }
+  /** It was something else after all, such as a menu or a window the user opened. */
+  static void Unmade(IntPtr window) {
+    if (!guessed.Remove(window)) return;
+    SetLong(window, -20, new IntPtr(GetLong(window, -20).ToInt64() & ~0x80L));
+    SetWindowRgn(window, IntPtr.Zero, true);
+  }
+
   static void Say(string text) { try { Console.Out.WriteLine(text); Console.Out.Flush(); } catch { } }
 
   static void Lay() {
@@ -82,6 +106,12 @@ static class Hide {
   static void Obey(string order) {
     var w = order.Split(' ');
     IntPtr window;
+    if (w[0] == "expect") { expected = Environment.TickCount + 2500; Say("expecting " + w[1]); return; }
+    if (w[0] == "idle") {
+      var last = new Input(); last.size = Marshal.SizeOf(last);
+      Say("idle " + w[1] + " " + (GetLastInputInfo(ref last) ? (uint)Environment.TickCount - last.at : 0));
+      return;
+    }
     if (w[0] == "show" && named.TryGetValue(w[1], out window)) {
       IntPtr old = shown;
       if (panel == IntPtr.Zero) EnumWindows((h, more) => { Look(h); return true; }, IntPtr.Zero);
@@ -167,6 +197,7 @@ static class Hide {
     if (window == shown || window == leaving) return;
     if (!ours.Contains(window)) {
       if (!IsWindowVisible(window)) return;
+      if (!IsIconic(window)) Unmade(window);
       var text = new StringBuilder(256);
       GetClassName(window, text, 256);
       if (!text.ToString().StartsWith("Chrome_WidgetWin_")) return;
@@ -187,6 +218,7 @@ static class Hide {
         || (Environment.TickCount - born[window] < 3000 && Starts(title, "about:blank"));
       if (!work) return;
       ours.Add(window);
+      guessed.Remove(window);
       Born();
     }
     if (IsWindowVisible(window)) ShowWindowAsync(window, 0);
@@ -208,7 +240,9 @@ static class Hide {
     joining = args.Length > 1;
     Seen seen = (hook, what, window, obj, child, thread, time) => {
       if (obj != 0 || child != 0) return;
-      if (what == 0x8001) {
+      if (what == 0x8000) Made(window);
+      else if (what == 0x8001) {
+        guessed.Remove(window);
         born.Remove(window); ours.Remove(window);
         if (window == panel) { panel = IntPtr.Zero; shown = IntPtr.Zero; leaving = IntPtr.Zero; }
         if (window == shown) shown = IntPtr.Zero;
@@ -217,7 +251,7 @@ static class Hide {
       } else if (what == 3) { Front(window); Keys(window); }
       else Look(window);
     };
-    SetWinEventHook(0x8001, 0x8002, IntPtr.Zero, seen, chrome, 0, 0);
+    SetWinEventHook(0x8000, 0x8002, IntPtr.Zero, seen, chrome, 0, 0);
     SetWinEventHook(0x0016, 0x0016, IntPtr.Zero, seen, chrome, 0, 0);
     SetWinEventHook(0x800B, 0x800C, IntPtr.Zero, seen, chrome, 0, 0); // moved, which minimising is, or renamed
     SetWinEventHook(3, 3, IntPtr.Zero, seen, 0, 0, 0);

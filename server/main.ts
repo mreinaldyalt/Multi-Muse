@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { freemem, totalmem } from 'node:os'
@@ -22,6 +22,7 @@ import { Shelf, toSkill } from './library.ts'
 import { parseProxy, timeProxy } from './proxy.ts'
 import { Assistants } from './assistant.ts'
 import { Tasks } from './tasks.ts'
+import { Updater } from './update.ts'
 import type { Account, Cookie, Library, Settings, Snapshot } from './types.ts'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
@@ -47,6 +48,9 @@ const tasks = new Tasks(manager, files)
 const groups = new Groups(manager)
 const batches = new Batches(manager)
 const assistants = new Assistants(manager, tasks, files)
+// Only the real one follows the releases; tests have data of their own, and releases of their own when they want any.
+const releases = process.env.MM_RELEASES ?? (process.env.MM_DATA ? '' : undefined)
+const updater = new Updater(ROOT, DATA, releases)
 const shelf = new Shelf(store, () => manager.onChange())
 const screens = new Screens(manager, join(DATA, 'unggah'))
 const stage = new Stage(manager)
@@ -60,7 +64,7 @@ const listeners = new Set<ServerResponse>()
 let memory: Snapshot['memory'] = null
 
 const snapshot = (): Snapshot => ({
-  accounts: manager.view(), assistants: assistants.view(), files: files.list, settings: store.settings, log: store.log.slice(-200), broadcast: tasks.broadcast, waiting: tasks.waiting, watch: manager.watchInfo(),
+  accounts: manager.view(), assistants: assistants.view(), update: updater.state, files: files.list, settings: store.settings, log: store.log.slice(-200), broadcast: tasks.broadcast, waiting: tasks.waiting, watch: manager.watchInfo(),
   collecting: manager.collecting,
   revs: { groups: groups.rev, batch: batches.rev, library: shelf.rev },
   chrome: { running: chrome.running, name: chrome.name, version: chrome.version }, memory,
@@ -76,6 +80,7 @@ function push() {
     for (const l of listeners) l.write(line)
   }, 120)
 }
+updater.onChange = push
 const forward = manager.onChange
 manager.onChange = () => { forward(); push() }
 
@@ -258,10 +263,21 @@ const actions: Record<string, (b: Body) => unknown> = {
     if ([0, 5, 10, 30].includes(b.sleepAfter)) s.sleepAfter = b.sleepAfter
     if (['system', 'light', 'dark'].includes(b.theme)) s.theme = b.theme
     if ([0, 6, 12, 24].includes(b.quotaEvery)) s.quotaEvery = b.quotaEvery
-    if (typeof b.resume === 'boolean') s.resume = b.resume
+    for (const key of ['resume', 'updateDownload', 'updateRestart', 'updateNotify'] as const) if (typeof b[key] === 'boolean') s[key] = b[key]
     store.save()
     push()
+    if (b.updateDownload === true) void lookForUpdate()
   },
+  'update/look': () => updater.look(true, true),
+  // Refused while something would be lost by it, unless the user has seen that and still wants it.
+  'update/restart': async (b) => {
+    const why = b.force === true ? '' : await occupied()
+    if (why) return { why }
+    updater.apply()
+    setTimeout(() => void quit(true), 200)
+    return { why: '' }
+  },
+  credit: () => openInUsersBrowser('https://instagram.com/reinaldyalaratte', chrome.running),
   quit: () => { setTimeout(quit, 200) },
 }
 
@@ -352,11 +368,43 @@ function showPanel() {
   openInUsersBrowser(HOME, chrome.running)
 }
 
-async function quit() {
+async function quit(again = false) {
+  const open = assistants.view().filter((s) => s.open).map((s) => s.account)
   store.save()
   await chrome.send('Browser.close').catch(() => {})
   await sleep(500)
+  if (again) {
+    if (open.length) store.write('buka.json', open)
+    const exe = join(ROOT, 'Multi Muse.exe')
+    // It waits for this one to be gone, and goes back to the version before should the new one not start.
+    spawn(exe, ['--after', String(process.pid)], { cwd: ROOT, detached: true, stdio: 'ignore' }).unref()
+  }
   process.exit(0)
+}
+
+// --- newer versions ----------------------------------------------------------------
+
+const lookForUpdate = async () => { if (releases !== '') await updater.look(store.settings.updateDownload) }
+
+/** What a restart would cut short, in words for the user. */
+async function occupied(): Promise<string> {
+  if (tasks.broadcast?.running || tasks.waiting) return 'Broadcast masih berjalan'
+  if (batches.job?.running) return 'Antrean masih berjalan'
+  if (groups.list.some((g) => g.running)) return 'Diskusi masih berjalan'
+  const writing = await manager.drafts()
+  return writing.length ? `Masih ada pesan yang belum dikirim di ${writing.join(', ')}` : ''
+}
+
+let restarting = false
+/** By itself only when nobody is at the computer for a minute, so nothing is ever taken from under someone's hands. */
+async function restartWhenQuiet() {
+  if (restarting || !store.settings.updateRestart || updater.state.phase !== 'ready') return
+  restarting = true
+  try {
+    if (await chrome.idle() < 60_000 || await occupied()) return
+    updater.apply()
+    await quit(true)
+  } catch (e) { store.note({ kind: 'error', text: (e as Error).message }) } finally { restarting = false }
 }
 
 const server = createServer((req, res) => {
@@ -386,6 +434,12 @@ server.listen(PORT, 'localhost', async () => {
   if (!running) await manager.collect().catch((e: Error) => store.note({ kind: 'error', text: e.message }))
   if (!running) showPanel()
   manager.watching = store.settings.resume
+  for (const id of store.read<string[]>('buka.json') ?? []) void assistants.open(id).catch(() => {})
+  store.drop('buka.json')
+  setTimeout(() => updater.settled(), 30_000)
+  setTimeout(() => void lookForUpdate(), 4000)
+  setInterval(() => void lookForUpdate(), 6 * 3_600_000)
+  setInterval(() => void restartWhenQuiet(), 15_000)
   // With every window closed there is nothing left to do.
   let gone = 0
   setInterval(() => {

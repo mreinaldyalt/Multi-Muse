@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import type { Sealed, Vault } from './vault.ts'
 import type { Account, Cookie, LogEntry, Settings, Usage } from './types.ts'
 
-const DEFAULTS: Settings = { pace: 'balanced', sleepAfter: 10, theme: 'system', quotaEvery: 6, resume: true, teams: [] }
+const DEFAULTS: Settings = { pace: 'balanced', sleepAfter: 10, theme: 'system', quotaEvery: 6, resume: true, updateDownload: true, updateRestart: false, updateNotify: true, teams: [] }
 const KEPT = 300
 
 /** Everything the program remembers, as plain files in the data folder. */
@@ -53,6 +53,8 @@ export class Store {
       for (const t of a.teams ?? []) if (!this.settings.teams.includes(t)) this.settings.teams = [...this.settings.teams, t]
     }
   }
+
+  drop(name: string) { rmSync(this.file(name), { force: true }) }
 
   save() {
     this.settle()
