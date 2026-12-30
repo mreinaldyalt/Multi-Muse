@@ -49,7 +49,7 @@
 
 <section class="view">
   {#if draft}
-    <h1>{draft.id ? 'Ubah grup' : 'Grup baru'}</h1>
+    <h1>{draft.id ? 'Ubah diskusi' : 'Diskusi baru'}</h1>
     <div class="form">
       <label for="grup-nama">Nama<input id="grup-nama" bind:value={draft.name} maxlength="60" /></label>
       <div class="presets"><span class="soft">Mulai dari contoh:</span>{#each TEAMS as t}<button onclick={() => team(t)}>{t[0]}</button>{/each}</div>
@@ -65,12 +65,12 @@
         {/each}</ul>
       </fieldset>
       <label for="grup-latar">Latar belakang untuk semua anggota<textarea id="grup-latar" rows="4" bind:value={draft.context} placeholder="Boleh kosong"></textarea></label>
-      <div class="buttons"><button class="main" disabled={!draft.members.length} onclick={store}>Simpan grup</button><button onclick={() => (draft = null)}>Batal</button></div>
+      <div class="buttons"><button class="main" disabled={!draft.members.length} onclick={store}>Simpan</button><button onclick={() => (draft = null)}>Batal</button></div>
     </div>
   {:else if !group}
-    <div class="empty"><h1>Belum ada grup</h1>
+    <div class="empty"><h1>Belum ada diskusi</h1>
       <p class="soft">Beri satu pertanyaan ke beberapa akun sekaligus. Mereka bisa menjawab sendiri-sendiri, berdiskusi, bekerja di bawah satu pemimpin, atau saling memeriksa.</p>
-      <button class="main" disabled={!data.accounts.length} onclick={fresh}>Buat grup</button></div>
+      <button class="main" disabled={!data.accounts.length} onclick={fresh}>Buat diskusi</button></div>
   {:else}
     <div class="top"><h1>{group.name}</h1><div class="buttons">
       {#if groups.length > 1}<select aria-label="Pilih grup" value={group.id} onchange={(e) => (open = e.currentTarget.value)}>{#each groups as g}<option value={g.id}>{g.name}{g.running ? ' (bekerja)' : ''}</option>{/each}</select>{/if}

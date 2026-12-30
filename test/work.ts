@@ -25,8 +25,8 @@ requestAnimationFrame(()=>requestAnimationFrame(()=>{document.querySelector("mai
 
 const add=(r,t)=>{const d=document.createElement('div');d.dataset.messageAuthorRole=r;d.innerText=t;log.append(d);return d}
 add('user','Pesan lama');add('assistant','Jawaban lama ${who}')
-f.onchange=()=>{chip.textContent=f.files[0].name}
-document.forms[0].onsubmit=async e=>{e.preventDefault();const b=document.querySelector('textarea'),t=b.value,file=f.files[0]?f.files[0].name+':'+await f.files[0].text():'';
+const held=[];f.onchange=()=>{held.push(...f.files);chip.textContent=held.map(x=>x.name).join(' ')}
+document.forms[0].onsubmit=async e=>{e.preventDefault();const b=document.querySelector('textarea'),t=b.value,file=(await Promise.all(held.splice(0).map(async x=>x.name+':'+await x.text()))).join();
 fetch('/send',{method:'POST',body:JSON.stringify({text:t,zone:Intl.DateTimeFormat().resolvedOptions().timeZone,file})});add('user',t);b.value='';chip.textContent=''
 const stop=document.createElement('button');stop.setAttribute('aria-label','Stop');stop.textContent='x';document.querySelector('main').append(stop)
 const d=add('assistant','');setTimeout(()=>{d.innerText='Sedang'},900);setTimeout(()=>{d.innerText='Balasan ${who}: '+t.length;stop.remove()},2600)}</script>`)
@@ -100,6 +100,7 @@ async function watchWindows() {
 let failed = false
 try {
   await until('program menyala', state, () => true)
+  await call('settings', { quotaEvery: 0 })
   const add = async (name: string) => {
     const { id } = await call('account/add', { name })
     writeFileSync(join(data, 'import', id + '.json'), JSON.stringify([{ domain: 'muse.test', name: 'session_token', value: name.toLowerCase(), path: '/', secure: false, httpOnly: true, hostOnly: true }]))
@@ -135,9 +136,13 @@ try {
   assert.deepEqual([...new Set(sent.map((x) => x.who))].sort(), ['dua', 'satu'], 'dibagi ke kedua akun')
 
   sent.length = 0
-  await call('broadcast/start', { ids: [two], text: 'Lihat berkas', file: { name: 'catatan.txt', type: 'text/plain', data: Buffer.from('isi berkas').toString('base64') } })
-  await until('broadcast dengan lampiran selesai', state, (s) => s.broadcast?.running === false)
-  assert.deepEqual(sent.map((x) => [x.who, x.file]), [['dua', 'catatan.txt:isi berkas']])
+  const attached = []
+  for (const [name, text] of [['catatan.txt', 'isi berkas'], ['harga.txt', 'isi kedua']]) attached.push((await call('file/add', { name, type: 'text/plain', data: Buffer.from(text).toString('base64') }) as any).id)
+  await call('broadcast/start', { ids: [two], text: 'Lihat berkas', files: attached })
+  // The second one waits for the first instead of being refused.
+  await call('broadcast/start', { ids: [two], text: 'Yang kedua' })
+  await until('dua broadcast berurutan, satu dengan dua lampiran', state, (s) => s.broadcast?.running === false && s.broadcast.text === 'Yang kedua')
+  assert.deepEqual(sent.map((x) => [x.who, x.text, x.file]), [['dua', 'Lihat berkas', 'catatan.txt:isi berkas,harga.txt:isi kedua'], ['dua', 'Yang kedua', '']])
   const chat = await call('account/chat', { id: one })
   assert.match(chat.text, /Pesan lama[\s\S]*Jawaban lama satu/)
   const addresses = () => JSON.parse(readFileSync(join(data, 'chrome', 'multi-muse.json'), 'utf8')).address

@@ -45,6 +45,7 @@ const seen: string[] = []
 const eye = spawn(join(process.env.ProgramFiles!, 'Google/Chrome/Application/chrome.exe'), ['--headless=new', `--remote-debugging-port=${EYE}`, `--user-data-dir=${eyes}`, '--window-size=1300,820', 'about:blank'])
 try {
   await until('program menyala', () => fetch(HOME + '/api/ping').then(() => true, () => false))
+  await call('settings', { quotaEvery: 0 })
   const add = async (name: string) => {
     const { id } = await call('account/add', { name })
     writeFileSync(join(data, 'import', id + '.json'), JSON.stringify([{ domain: '127.0.0.1', name: 'session_token', value: name.toLowerCase(), path: '/', secure: false, httpOnly: true, hostOnly: true }]))

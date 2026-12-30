@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import type { Sealed, Vault } from './vault.ts'
 import type { Account, Cookie, LogEntry, Settings, Usage } from './types.ts'
 
-const DEFAULTS: Settings = { pace: 'balanced', sleepAfter: 10, theme: 'system', usageEvery: 0, resume: true }
+const DEFAULTS: Settings = { pace: 'balanced', sleepAfter: 10, theme: 'system', quotaEvery: 6, resume: true, teams: [] }
 const KEPT = 300
 
 /** Everything the program remembers, as plain files in the data folder. */
@@ -44,7 +44,11 @@ export class Store {
     renameSync(file + '.tmp', file)
   }
 
-  save() { this.write('accounts.json', { accounts: this.accounts, settings: this.settings }) }
+  save() {
+    // An account that comes back from a backup or the bin may bring a group of its own.
+    for (const { team } of this.accounts) if (team && !this.settings.teams.includes(team)) this.settings.teams = [...this.settings.teams, team]
+    this.write('accounts.json', { accounts: this.accounts, settings: this.settings })
+  }
 
   account(id: string) { return this.accounts.find((a) => a.id === id) }
 

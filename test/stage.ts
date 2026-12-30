@@ -33,12 +33,13 @@ const until = async (what: string, look: () => any, limit = 15) => {
   }
 }
 // Windows of our Chrome that are on screen: title and rectangle, the one on top first.
-const LOOK = `Add-Type 'using System;using System.Text;using System.Runtime.InteropServices;public class W{public struct R{public int l,t,r,b;}public delegate bool E(IntPtr h,IntPtr l);[DllImport("user32")]public static extern bool EnumWindows(E e,IntPtr l);[DllImport("user32")]public static extern bool IsWindowVisible(IntPtr h);[DllImport("user32")]public static extern int GetWindowThreadProcessId(IntPtr h,out int p);[DllImport("user32")]public static extern bool GetWindowRect(IntPtr h,out R r);[DllImport("user32")]public static extern bool SetProcessDPIAware();[DllImport("user32",CharSet=CharSet.Unicode)]public static extern int GetWindowText(IntPtr h,StringBuilder s,int n);public static string N(int q){string r="";EnumWindows((h,l)=>{int p;GetWindowThreadProcessId(h,out p);if(p==q&&IsWindowVisible(h)){var s=new StringBuilder(200);GetWindowText(h,s,200);R o;GetWindowRect(h,out o);r+=s+"|"+o.l+"|"+o.t+"|"+(o.r-o.l)+"|"+(o.b-o.t)+"\\n";}return true;},IntPtr.Zero);return r;}}'; [void][W]::SetProcessDPIAware(); `
-let failed = false, meter: undefined | (() => Promise<unknown>), windows: undefined | (() => { title: string; x: number; y: number; w: number; h: number }[])
+const LOOK = `Add-Type 'using System;using System.Text;using System.Runtime.InteropServices;public class W{public struct R{public int l,t,r,b;}public delegate bool E(IntPtr h,IntPtr l);[DllImport("user32")]public static extern bool EnumWindows(E e,IntPtr l);[DllImport("user32")]public static extern bool IsWindowVisible(IntPtr h);[DllImport("user32")]public static extern int GetWindowThreadProcessId(IntPtr h,out int p);[DllImport("user32")]public static extern int GetWindowRgnBox(IntPtr h,out R r);[DllImport("user32")]public static extern bool GetWindowRect(IntPtr h,out R r);[DllImport("user32")]public static extern bool SetProcessDPIAware();[DllImport("user32",CharSet=CharSet.Unicode)]public static extern int GetWindowText(IntPtr h,StringBuilder s,int n);public static string N(int q){string r="";EnumWindows((h,l)=>{int p;GetWindowThreadProcessId(h,out p);if(p==q&&IsWindowVisible(h)){var s=new StringBuilder(200);GetWindowText(h,s,200);R o,c;GetWindowRect(h,out o);GetWindowRgnBox(h,out c);r+=s+"|"+o.l+"|"+o.t+"|"+(o.r-o.l)+"|"+(o.b-o.t)+"|"+(c.r-c.l)+"|"+(c.b-c.t)+"\\n";}return true;},IntPtr.Zero);return r;}}'; [void][W]::SetProcessDPIAware(); `
+let failed = false, meter: undefined | (() => Promise<unknown>), windows: undefined | (() => { title: string; x: number; y: number; w: number; h: number; seenW: number; seenH: number }[])
 const chrome = new Chrome(join(data, 'chrome'));
 (chrome as any).hideWindows = async () => {}
 try {
   await until('program menyala', () => fetch(HOME + '/api/ping').then(() => true, () => false))
+  await call('settings', { quotaEvery: 0 })
   const add = async (name: string) => {
     const { id } = await call('account/add', { name })
     writeFileSync(join(data, 'import', id + '.json'), JSON.stringify([{ domain: '127.0.0.1', name: 'session_token', value: name.toLowerCase(), path: '/', secure: false, httpOnly: true, hostOnly: true }]))
@@ -49,7 +50,7 @@ try {
   const panel = () => [...chrome.targets.values()].find((t) => t.url.startsWith(HOME + '/?app'))!.targetId
   const js = async (tab: string, expression: string) => (await chrome.page(tab, 'Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result?.value
   const pid = (await chrome.send('SystemInfo.getProcessInfo')).processInfo.find((p: any) => p.type === 'browser').id
-  windows = () => execFileSync('powershell', ['-NoProfile', '-Command', LOOK + `[W]::N(${pid})`]).toString().trim().split(/\r?\n/).filter(Boolean).map((l) => { const [title, x, y, w, h] = l.split('|'); return { title, x: +x, y: +y, w: +w, h: +h } })
+  windows = () => execFileSync('powershell', ['-NoProfile', '-Command', LOOK + `[W]::N(${pid})`]).toString().trim().split(/\r?\n/).filter(Boolean).map((l) => { const [title, x, y, w, h, seenW, seenH] = l.split('|'); return { title, x: +x, y: +y, w: +w, h: +h, seenW: +seenW, seenH: +seenH } })
     // The keyboard sign Windows itself puts on a desktop of its own.
     .filter((w) => w.title || w.w !== w.h)
   /** How far, in pixels, Muse's page is off the place kept for it: left, top, right, bottom. It has to lie above the panel. */
@@ -61,14 +62,19 @@ try {
     const at = inside(list[p], iw, ih)
     for (const t of chrome.targets.values()) if (t.url === `http://127.0.0.1:${SITE}/`) {
       const [name, mw, mh] = JSON.parse(await js(t.targetId, `JSON.stringify([document.querySelector('h1')?.innerText,Math.round(innerWidth*devicePixelRatio),Math.round(innerHeight*devicePixelRatio)])`))
-      if (name !== who) continue
+      if (name !== who || mw === Math.round(412 * (await js(t.targetId, 'devicePixelRatio')))) continue // or the one its quota is read in
       const is = inside(list[m], mw, mh), x = is.x - at.x - rx, y = is.y - at.y - ry
       return [x, y, x + mw - w, y + mh - h]
     }
     return [999]
   }
   meter = async () => [await off('Halo satu'), await off('Halo dua')].join(' / ')
-  const fits = async (who: string) => (await off(who)).every((n) => Math.abs(n) <= 2)
+  /** In place, and all of it uncovered again after it was drawn. */
+  const fits = async (who: string) => {
+    if (!(await off(who)).every((n) => Math.abs(n) <= 2)) return false
+    const m = windows!().find((w) => w.title.startsWith('Muse'))!, [w, h] = JSON.parse(await js(panel(), `(()=>{const r=document.querySelector('.place').getBoundingClientRect();return JSON.stringify([r.width,r.height].map(v=>v*devicePixelRatio))})()`)) as number[]
+    return Math.abs(m.seenW - w) <= 2 && Math.abs(m.seenH - h) <= 2
+  }
   const pick = (n: number) => js(panel(), `document.querySelectorAll('aside nav a')[${n}].click()`)
   const placed = () => js(panel(), `!!document.querySelector('.place') && !document.querySelector('.place p')`)
 
@@ -91,9 +97,27 @@ try {
   await pick(0)
   await until('kembali ke akun 1', placed)
   console.log('    ', Date.now() - from, 'ms')
-  assert.ok(await fits('Halo satu'), String(await off('Halo satu')))
+  await until('utuh terlihat', () => fits('Halo satu'), 3)
+
+  // Real clicks all over the switch and its words, each of which has to turn it.
+  const state = () => js(panel(), `document.querySelector('.auto input').checked`), [sx, sy, sw, sh, lx, lw] = JSON.parse(await js(panel(), `(()=>{const s=document.querySelector('.auto input').getBoundingClientRect(),l=document.querySelector('.auto').getBoundingClientRect();return JSON.stringify([s.x,s.y,s.width,s.height,l.x,l.width])})()`)) as number[]
+  for (const [x, y] of [[sx + 2, sy + sh / 2], [sx + sw - 2, sy + sh / 2], [sx + sw / 2, sy + 1], [sx + sw / 2, sy + sh + 4], [lx + lw - 14, sy + sh / 2], [sx + 9, sy + sh / 2]]) {
+    const was = await state()
+    for (const type of ['mousePressed', 'mouseReleased']) await chrome.page(panel(), 'Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 })
+    await sleep(350)
+    assert.notEqual(await state(), was, `klik di ${[x - sx, y - sy]}`)
+  }
+  console.log('ok  sakelar auto approve bisa diklik di mana saja')
+  const page = [...chrome.targets.values()].filter((t) => t.url === `http://127.0.0.1:${SITE}/`).length
+  for (const t of chrome.targets.values()) if (t.url === `http://127.0.0.1:${SITE}/`) await js(t.targetId, `document.querySelector('textarea').value='belum dikirim'`)
+  const reading = call('account/usage', { id: one }).catch(() => {})
+  await until('kuota dibaca di halaman lain', () => [...chrome.targets.values()].filter((t) => t.url === `http://127.0.0.1:${SITE}/`).length > page)
+  await sleep(3500)
+  assert.ok(await fits('Halo satu'), 'yang terlihat tidak berubah')
+  assert.equal(windows!().length, 2)
+  void reading
   const back = [...chrome.targets.values()].filter((t) => t.url === `http://127.0.0.1:${SITE}/`)
-  const smooth = await Promise.all(back.map(async (t) => [await js(t.targetId, 'document.querySelector("h1").innerText'), await js(t.targetId, `new Promise(r=>{let n=0,f=performance.now();const s=()=>{n++;performance.now()-f>1000?r(n):requestAnimationFrame(s)};s();setTimeout(()=>r(n),1500)})`)]))
+  const smooth = await Promise.all(back.map(async (t) => [await js(t.targetId, 'document.querySelector("h1").innerText + (document.querySelector("textarea").value ? "" : " kuota")'), await js(t.targetId, `new Promise(r=>{let n=0,f=performance.now();const s=()=>{n++;performance.now()-f>1000?r(n):requestAnimationFrame(s)};s();setTimeout(()=>r(n),1500)})`)]))
   console.log('     gambar per detik', JSON.stringify(smooth))
   const first = back.find((t, i) => smooth[i][0] === 'Halo satu')!.targetId
   assert.ok(smooth.find((x) => x[0] === 'Halo satu')![1] > 40)

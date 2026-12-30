@@ -1,136 +1,130 @@
 <script lang="ts">
-  import { ask, show, status, type AccountView, type Snapshot } from './panel.svelte.ts'
+  import { ask, say, show, type Snapshot } from './panel.svelte.ts'
   import Detail from './Detail.svelte'
 
   let { data, onimport }: { data: Snapshot; onimport: () => void } = $props()
+  const LOGIN = { in: ['Sudah login', 'live'], out: ['Perlu login', 'bad'], blocked: ['Dibatasi Meta', 'bad'], unknown: ['Belum dicek', 'off'] } as const
 
-  const FILTERS: [string, string, (a: AccountView) => boolean][] = [
-    ['semua', 'Semua', () => true],
-    ['aktif', 'Aktif', (a) => a.phase !== 'closed' && !a.hidden],
-    ['izin', 'Menunggu izin', (a) => a.waiting && a.phase === 'awake'],
-    ['login', 'Perlu login', (a) => a.login === 'out' || a.login === 'blocked'],
-  ]
-  let filter = $state('semua')
-  let query = $state('')
-  let roomy = $state(false)
-  let tag = $state('')
-  const tags = $derived([...new Set(data.accounts.flatMap((a) => a.tags ?? []))].sort((x, y) => x.localeCompare(y)))
-  const best = $derived(data.accounts.filter((a) => a.login === 'in' && a.usage?.weekly !== undefined).sort((x, y) => x.usage!.weekly! - y.usage!.weekly!)[0])
-  let picked = $state<string | null>(null)
+  /** The group shown; null for every account, an empty name for those without one. */
+  let team = $state<string | null>(null)
+  let query = $state(''), fresh = $state(''), working = $state('')
+  let ticked = $state<string[]>([])
+  let detail = $state<string | null>(null)
+  let naming = $state<{ old: string; name: string } | null>(null)
+  let removing: HTMLDialogElement
+  let doomed = $state<string[]>([])
 
-  const test = $derived(FILTERS.find(([key]) => key === filter)![2])
-  const rows = $derived(data.accounts.map((a, i) => ({ a, n: i + 1 })).filter(({ a }) => test(a) && (!tag || a.tags?.includes(tag)) && [a.name, ...(a.tags ?? [])].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
-    .sort((x, y) => (roomy ? (x.a.usage?.weekly ?? 101) - (y.a.usage?.weekly ?? 101) : Number(!!y.a.pinned) - Number(!!x.a.pinned))))
-  const chosen = $derived(data.accounts.find((a) => a.id === picked) ?? null)
-  const active = $derived(data.accounts.filter((a) => a.phase !== 'closed' && !a.hidden).length)
-  const allOn = $derived(data.accounts.every((a) => a.autoApprove))
+  const teams = $derived(data.settings.teams)
+  const at = $derived(team && !teams.includes(team) ? null : team)
+  const rows = $derived(data.accounts.map((a, i) => ({ a, n: i + 1 })).filter(({ a }) => (at === null || (a.team ?? '') === at) && [a.name, ...(a.tags ?? [])].join(' ').toLowerCase().includes(query.trim().toLowerCase())))
+  // Only what can be seen is acted on.
+  const picked = $derived(rows.filter(({ a }) => ticked.includes(a.id)).map(({ a }) => a.id))
+  const chosen = $derived(data.accounts.find((a) => a.id === detail) ?? null)
+  const name = (id: string) => data.accounts.find((a) => a.id === id)?.name ?? ''
 
   async function add() {
-    const made = await ask<{ id: string }>('account/add')
-    if (made) { filter = 'semua'; query = ''; picked = made.id }
+    const made = await ask<{ id: string }>('account/add', { name: fresh })
+    if (!made) return
+    if (at) await ask('account/change', { id: made.id, team: at })
+    fresh = ''
+    say('Akun dibuat. Login di halaman Muse ini')
+    show(made.id)
   }
-  const quota = (used: number) => (used >= 90 ? 'bad' : used >= 70 ? 'wait' : 'live')
+  async function move(to: string) {
+    if (to === '+') { naming = { old: '', name: '' }; return }
+    const ids = picked
+    for (const id of ids) if (!await ask('account/change', { id, team: to })) return
+    ticked = []
+    say(to ? `${ids.length} akun masuk ${to}` : `${ids.length} akun dilepas dari kelompoknya`)
+  }
+  async function keep() {
+    const { old } = naming!, made = await ask<{ name: string }>('team/save', { ...naming, ids: old ? data.accounts.filter((a) => a.team === old).map((a) => a.id) : picked })
+    if (!made) return
+    naming = null; ticked = []; team = made.name
+  }
+  async function drop() {
+    if (await ask('team/remove', { name: at! })) { say(`Kelompok ${at} dihapus. Akunnya tetap ada`); team = null }
+  }
+  function doom(ids: string[]) { doomed = ids; removing.showModal() }
+  async function remove() {
+    const ids = doomed
+    let done = 0
+    for (const id of ids) {
+      working = `Menghapus ${done + 1} dari ${ids.length}`
+      if (!await ask('account/remove', { id })) break
+      done++
+    }
+    working = ''; ticked = []; doomed = []
+    if (done) say(`${done} akun dihapus dari komputer ini`)
+    removing?.close()
+  }
 </script>
 
-<div class={["split", { open: chosen }]}>
+<div class={['split', { open: chosen }]}>
   <section class="view">
-    {#if data.accounts.length === 0}
-      <div class="empty">
-        <h1>Belum ada akun</h1>
-        <p class="soft">Di aplikasi KKCM, buka Status, Sesi, lalu Ekspor semua. Pindahkan berkasnya ke komputer ini dan impor di sini. Setiap akun masuk tanpa login ulang selama sesinya masih berlaku.</p>
-        <div class="buttons"><button class="main" onclick={onimport}>Impor cookie dari KKCM</button><button onclick={add}>Tambah akun kosong</button></div>
-      </div>
+    <div class="top"><h1>Kelola akun</h1>
+      <form onsubmit={(e) => { e.preventDefault(); void add() }}><input id="akun-baru" aria-label="Nama akun baru" placeholder="Nama akun baru" maxlength="40" bind:value={fresh} /><button class="main">Tambah akun</button></form></div>
+
+    {#if !data.accounts.length}
+      <div class="empty"><p class="soft">Di KKCM, buka Status, Sesi, lalu Ekspor semua. Pindahkan berkasnya ke komputer ini dan impor di sini.</p><button class="main" onclick={onimport}>Impor cookie dari KKCM</button></div>
     {:else}
-      <div class="top">
-        <h1>{data.accounts.length} akun, {active} terbuka</h1>
-        <div class="buttons">{#if best}<button title="{best.name}, {best.usage!.weekly}% terpakai" onclick={() => show(best.id)}>Buka kuota terlonggar</button>{/if}<button disabled={data.accounts.some((a) => a.measuring) || !data.accounts.some((a) => a.login === 'in')} onclick={() => ask('account/usages', { ids: data.accounts.filter((a) => a.login === 'in').map((a) => a.id) })}>Cek kuota semua</button><button onclick={() => ask('account/approve-all', { on: !allOn })}>{allOn ? 'Matikan auto approve semua' : 'Auto approve semua'}</button><button class="main" onclick={add}>Tambah akun</button></div>
+      <div class="teams" role="group" aria-label="Kelompok">
+        <button aria-pressed={at === null} onclick={() => (team = null)}>Semua <span>{data.accounts.length}</span></button>
+        {#each teams as t}<button aria-pressed={at === t} onclick={() => (team = t)}>{t} <span>{data.accounts.filter((a) => a.team === t).length}</span></button>{/each}
+        {#if teams.length}<button aria-pressed={at === ''} onclick={() => (team = '')}>Tanpa kelompok <span>{data.accounts.filter((a) => !a.team).length}</span></button>{/if}
+        <button class="bare" onclick={() => (naming = { old: '', name: '' })}>+ Kelompok baru</button>
       </div>
-      {#if data.collecting}<p class="soft">Menyiapkan login akun untuk dicek tanpa jendela, {data.collecting.done} dari {data.collecting.of}. Tunggu sebentar sebelum membuka akun.</p>
-      {:else if data.watch.count}<p class="soft">{data.watch.on ? `Auto approve memantau ${data.watch.count} akun bergiliran tanpa membuka jendela. Satu putaran sekitar ${data.watch.minutes} menit.` : 'Pemantauan auto approve sedang berhenti. Nyalakan salah satu akun untuk melanjutkan.'}</p>{/if}
-      <div class="tools">
-        <div class="filters" role="group" aria-label="Saring akun">
-          {#each FILTERS as [key, label, match]}
-            {@const count = data.accounts.filter(match).length}
-            {#if key === 'semua' || key === 'aktif' || count || filter === key}
-              <button class="bare" aria-pressed={filter === key} onclick={() => (filter = key)}>{label} <span class="soft">{count}</span></button>
-            {/if}
-          {/each}
-        </div>
-        {#if tags.length}<select aria-label="Saring label" bind:value={tag}><option value="">Semua label</option>{#each tags as t}<option>{t}</option>{/each}</select>{/if}
+
+      <div class={['tools', { busy: picked.length }]}>
+        {#if naming}<form onsubmit={(e) => { e.preventDefault(); void keep() }}>
+            <!-- svelte-ignore a11y_autofocus -->
+            <input id="nama-kelompok" aria-label="Nama kelompok" placeholder="Nama kelompok" maxlength="30" autofocus bind:value={naming.name} /><button class="main" disabled={!naming.name.trim()}>{naming.old ? 'Ganti nama' : picked.length ? `Buat dengan ${picked.length} akun` : 'Buat'}</button><button type="button" onclick={() => (naming = null)}>Batal</button></form>
+        {:else if picked.length}<b>{picked.length} dipilih</b>
+          <select id="pindah" aria-label="Pindahkan ke kelompok" value="" onchange={(e) => { void move(e.currentTarget.value === '-' ? '' : e.currentTarget.value); e.currentTarget.value = '' }}><option value="" disabled>Pindahkan ke kelompok</option>{#each teams as t}<option value={t}>{t}</option>{/each}<option value="-">Tanpa kelompok</option><option value="+">Kelompok baru</option></select>
+          <button class="danger" onclick={() => doom(picked)}>Hapus</button><button class="bare" onclick={() => (ticked = [])}>Batal pilih</button>
+        {:else}{#if at}<button onclick={() => (naming = { old: at!, name: at! })}>Ganti nama kelompok</button><button class="bare danger" onclick={drop}>Hapus kelompok</button>{:else}<span class="soft">Centang akun untuk memindahkan atau menghapusnya</span>{/if}{/if}
         <input id="cari" type="search" placeholder="Cari akun" aria-label="Cari akun" bind:value={query} />
       </div>
 
       <table>
-        <thead><tr><th>Akun</th><th>Status</th><th class="quota"><button class="sort" aria-pressed={roomy} title="Urutkan dari kuota paling longgar" onclick={() => (roomy = !roomy)}>Kuota mingguan{roomy ? ', paling longgar dulu' : ''}</button></th><th>Auto approve</th><th><span class="hidden">Tindakan</span></th></tr></thead>
+        <thead><tr><th class="tick"><input type="checkbox" aria-label="Pilih semua" checked={rows.length > 0 && picked.length === rows.length} indeterminate={picked.length > 0 && picked.length < rows.length} onchange={(e) => (ticked = e.currentTarget.checked ? rows.map(({ a }) => a.id) : [])} /></th><th>Akun</th><th>Kelompok</th><th>Login</th><th></th></tr></thead>
         <tbody>
           {#each rows as { a, n } (a.id)}
-            {@const s = status(a)}
-            <tr class={{ picked: picked === a.id, wait: s.tone === 'wait' }} onclick={() => (picked = picked === a.id ? null : a.id)} ondblclick={() => show(a.id)}>
-              <td><div class="who">
-                <span class="mark" style:background={a.color}>{n}</span>
-                <button class="name" onclick={(e) => { e.stopPropagation(); picked = a.id }}>{a.name}</button>
-                {#if a.pinned}<span class="note">disematkan</span>{/if}{#each a.tags ?? [] as t}<span class="tag">{t}</span>{/each}{#if !a.extension && a.login === 'in'}<span class="note">tanpa extension</span>{/if}
-              </div></td>
-              <td><span class="state {s.tone}">{s.text}</span></td>
-              <td class="quota">
-                {#if a.usage?.weekly !== undefined}
-                  <div class="bar"><span><i class={quota(a.usage.weekly)} style:width="{a.usage.weekly}%"></i></span>{a.usage.weekly}%</div>
-                {:else}<span class="soft">Belum dicek</span>{/if}
-              </td>
-              <td><input class="switch" type="checkbox" role="switch" aria-label="Auto approve {a.name}" checked={a.autoApprove}
-                onclick={(e) => e.stopPropagation()} onchange={(e) => ask('account/change', { id: a.id, autoApprove: e.currentTarget.checked })} /></td>
-              <td class="act"><button disabled={a.phase === 'opening'} onclick={(e) => { e.stopPropagation(); show(a.id) }}>{a.phase === 'closed' || a.hidden ? 'Buka' : 'Tampilkan'}</button></td>
+            {@const [word, tone] = a.pendingImport ? ['Cookie siap dipasang', 'calm'] : LOGIN[a.login]}
+            <tr class={{ on: ticked.includes(a.id) || detail === a.id }}>
+              <td class="tick"><input type="checkbox" aria-label="Pilih {a.name}" checked={ticked.includes(a.id)} onchange={(e) => (ticked = e.currentTarget.checked ? [...ticked, a.id] : ticked.filter((x) => x !== a.id))} /></td>
+              <td><button class="name" title="Nama, proxy, extension, dan lainnya" onclick={() => (detail = detail === a.id ? null : a.id)}><span class="mark" style:background={a.color}>{n}</span><b>{a.name}</b></button></td>
+              <td><select aria-label="Kelompok {a.name}" value={a.team ?? ''} disabled={!teams.length} onchange={(e) => ask('account/change', { id: a.id, team: e.currentTarget.value })}><option value="">Tanpa kelompok</option>{#each teams as t}<option value={t}>{t}</option>{/each}</select></td>
+              <td><span class="state {tone}">{word}</span></td>
+              <td class="act"><button class="bare danger" onclick={() => doom([a.id])}>Hapus</button></td>
             </tr>
-          {:else}
-            <tr class="none"><td colspan="5" class="soft">Tidak ada akun yang cocok</td></tr>
-          {/each}
+          {:else}<tr><td colspan="5" class="soft">Tidak ada akun di sini</td></tr>{/each}
         </tbody>
       </table>
-      <p class="hint soft">Alt+1 sampai Alt+9 membuka akun sesuai nomornya.</p>
     {/if}
   </section>
-  {#if chosen}{#key chosen.id}<Detail account={chosen} {data} onclose={() => (picked = null)} />{/key}{/if}
+  {#if chosen}{#key chosen.id}<Detail account={chosen} {data} onclose={() => (detail = null)} />{/key}{/if}
 </div>
 
+<dialog bind:this={removing} oncancel={(e) => { if (working) e.preventDefault() }}>
+  <div class="ask"><h2>Hapus {doomed.length === 1 ? name(doomed[0]) : `${doomed.length} akun`}?</h2>
+    {#if doomed.length > 1}<p class="list">{doomed.map(name).join(', ')}</p>{/if}
+    <p class="soft">Loginnya dihapus dari komputer ini. Akun Muse-nya sendiri dan login di HP tidak berubah.</p>
+    <div class="buttons"><button class="main" disabled={!!working} onclick={remove}>{working || 'Hapus'}</button><button disabled={!!working} onclick={() => removing.close()}>Batal</button></div></div>
+</dialog>
+
 <style>
-  .split { display: grid; min-height: 100% }
-  .split.open { grid-template-columns: minmax(0, 1fr) 340px }
-  .top, .tools { display: flex; align-items: center; justify-content: space-between; gap: 16px }
-  .tools { margin: 18px 0 8px }
-  .filters { display: flex; flex-wrap: wrap; margin-left: -9px }
-  .filters button { color: var(--soft) }
-  .filters button[aria-pressed='true'] { color: var(--ink); background: var(--hover) }
-  .tools input { max-width: 200px } .tools select { width: 150px; margin-left: auto }
-  .tag { padding: 1px 7px; border: 1px solid var(--edge); border-radius: 4px; font-size: 13px; white-space: nowrap }
-  .top { flex-wrap: wrap }
-  .buttons { display: flex; flex-wrap: wrap; gap: 10px }
+  .split { display: grid; min-height: 100% } .split.open { grid-template-columns: minmax(0, 1fr) 340px }
+  .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px } form { display: flex; gap: 8px } form input { width: 210px !important }
+  .teams { display: flex; flex-wrap: wrap; gap: 6px; margin: 20px 0 14px } .teams span { opacity: .65 } .teams button[aria-pressed='true'] { background: var(--ink); border-color: var(--ink); color: var(--bg) }
+  .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 50px; padding: 8px; margin-bottom: 4px; border-radius: 8px; background: var(--side) } .tools.busy { background: var(--hover) } .tools > input { width: 180px !important; margin-left: auto } .tools > select { width: 210px } .tools > b, .tools > span { padding: 0 6px }
   table { width: 100%; border-collapse: collapse }
-  th { padding: 8px 12px; text-align: left; font-weight: 500; color: var(--soft); border-bottom: 1px solid var(--line) }
-  td { padding: 0 12px; height: 52px; border-bottom: 1px solid var(--line) }
-  th:first-child, td:first-child { padding-left: 8px }
-  th:last-child, td:last-child { padding-right: 8px; text-align: right }
-  tbody tr:not(.none) { cursor: pointer }
-  tbody tr:not(.none):hover { background: var(--hover) }
-  tr.wait { background: var(--wait-bg) }
-  tr.picked { background: var(--side) }
-  .who { display: flex; align-items: center; gap: 12px }
+  th { padding: 8px; text-align: left; font-weight: 500; color: var(--soft); border-bottom: 1px solid var(--line) } td { padding: 0 8px; height: 48px; border-bottom: 1px solid var(--line) }
+  .tick { width: 36px } .tick input { display: block } tr.on { background: var(--side) } tbody tr:hover { background: var(--hover) }
+  .name { padding: 0; border: 0; background: none !important; gap: 12px; max-width: 100% } .name b { font-weight: 600; overflow: hidden; text-overflow: ellipsis } .name:hover b { text-decoration: underline; text-underline-offset: 3px }
   .mark { flex: none; display: grid; place-content: center; min-width: 28px; height: 28px; padding: 0 5px; border-radius: 6px; color: #fff; font-weight: 650; font-size: 13px }
-  .sort { min-height: 0; padding: 0; border: 0; background: none !important; font-weight: 500 } .sort:hover, .sort[aria-pressed='true'] { color: var(--ink) }
-  .name { min-height: 28px; padding: 0; border: 0; background: none !important; font-weight: 600; overflow: hidden; text-overflow: ellipsis; display: block }
-  .note { color: var(--soft); font-size: 13px; white-space: nowrap }
-  .bar { display: flex; align-items: center; gap: 10px; max-width: 170px }
-  .bar span { flex: 1; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden }
-  .bar i { display: block; height: 100% }
-  .bar .live { background: var(--live) } .bar .wait { background: var(--wait) } .bar .bad { background: var(--bad) }
-  .hint { margin-top: 14px; font-size: 13px }
-  .hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
-  @media (max-width: 1080px) { .open .quota, .open .note, .open .tag { display: none } }
-  @media (max-width: 860px) { .split.open { grid-template-columns: minmax(0, 1fr) } .quota, .note { display: none } }
-  @media (max-width: 640px) {
-    thead { display: none }
-    .top { flex-wrap: wrap } .tools { flex-wrap: wrap } .tools input { max-width: none }
-    tr:not(.none) { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line) }
-    td { height: auto; padding: 3px 8px; border: 0 }
-    td:first-child { grid-column: 1 } td:nth-child(2) { grid-row: 2; padding-left: 48px } td:nth-child(4), .act { grid-row: 1 / 3 }
-  }
+  td select { width: 170px; min-height: 32px; border-color: transparent; background: none } td select:hover:not(:disabled), td select:focus { border-color: var(--edge); background: var(--bg) } td select option { background: var(--bg) } td select:disabled { color: var(--soft) }
+  .act { text-align: right }
+  .ask { display: grid; gap: 14px; padding: 22px } .list { max-height: 160px; overflow: auto } .buttons { display: flex; gap: 8px } dialog { width: min(440px, calc(100vw - 32px)) }
+  @media (max-width: 860px) { .split.open { grid-template-columns: minmax(0, 1fr) } td select { width: 130px } }
 </style>

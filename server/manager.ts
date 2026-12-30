@@ -7,7 +7,7 @@ import { Approver } from './approve.ts'
 import { HANDED, sleep, type Chrome, type Target } from './chrome.ts'
 import { dropStale, fromChrome, inSite, toChrome, type ChromeCookie } from './cookies.ts'
 import { parseProxy, proxyLabel, Relays } from './proxy.ts'
-import { LOOK_MS, nextToLook, RESTS, SETTLE_MS, slots, STAY_MS } from './rules.ts'
+import { LOOK_MS, nextToLook, RESTS, SETTLE_MS, slots, STAY_MS, teamKey } from './rules.ts'
 import type { Store } from './store.ts'
 import type { Account, AccountView, Cookie, ExtensionState, Phase } from './types.ts'
 
@@ -183,7 +183,7 @@ export class Manager {
     await this.chrome.page(tab, 'Emulation.setTimezoneOverride', { timezoneId: zone }).catch(() => {})
   }
 
-  change(id: string, patch: { name?: unknown; color?: unknown; autoApprove?: unknown; pinned?: unknown; tags?: unknown; timezone?: unknown }) {
+  change(id: string, patch: { name?: unknown; color?: unknown; autoApprove?: unknown; pinned?: unknown; tags?: unknown; team?: unknown; timezone?: unknown }) {
     const account = this.need(id)
     if (typeof patch.name === 'string' && patch.name.trim()) account.name = patch.name.trim().slice(0, 40)
     if (typeof patch.color === 'string' && /^#[0-9a-f]{6}$/i.test(patch.color)) account.color = patch.color
@@ -192,6 +192,7 @@ export class Manager {
       const tags = [...new Set(patch.tags.map((t) => String(t).trim().slice(0, 24)).filter(Boolean))].slice(0, 8)
       account.tags = tags.length ? tags : undefined
     }
+    if (typeof patch.team === 'string') account.team = patch.team ? this.team(patch.team) : undefined
     if (typeof patch.timezone === 'string') {
       try { if (patch.timezone) new Intl.DateTimeFormat('en', { timeZone: patch.timezone }) } catch { throw new Error('Zona waktu tidak dikenal') }
       account.timezone = patch.timezone || undefined
@@ -203,6 +204,36 @@ export class Manager {
       if (patch.autoApprove) this.watching = true
       else this.ghosts.get(id)?.approver.reset()
     }
+    this.store.save()
+    this.onChange()
+  }
+
+  private team(name: string): string {
+    const found = this.store.settings.teams.find((t) => teamKey(t) === teamKey(name))
+    if (!found) throw new Error(`Kelompok "${name}" tidak ada`)
+    return found
+  }
+
+  /** Makes a group, or changes the one called `old`; it then holds exactly these accounts. */
+  saveTeam(old: string, wanted: string, ids: string[]): string {
+    const { accounts, settings } = this.store, name = wanted.replace(/\s+/g, ' ').trim().slice(0, 30), key = teamKey(name)
+    if (!key) throw new Error('Beri nama kelompoknya')
+    if (/[|,+]/.test(name) || /^(semua|all|\d+)$/.test(key)) throw new Error('Nama kelompok tidak boleh berupa angka saja, "semua", atau memakai tanda | , +')
+    if (settings.teams.some((t) => t !== old && teamKey(t) === key)) throw new Error(`Kelompok "${name}" sudah ada`)
+    if (accounts.some((a) => a.name.toLowerCase() === key)) throw new Error('Nama itu sudah dipakai akun')
+    settings.teams = settings.teams.includes(old) ? settings.teams.map((t) => (t === old ? name : t)) : [...settings.teams, name]
+    for (const a of accounts) {
+      if (ids.includes(a.id)) a.team = name
+      else if (a.team === old || a.team === name) a.team = undefined
+    }
+    this.store.save()
+    this.onChange()
+    return name
+  }
+
+  removeTeam(name: string) {
+    for (const a of this.store.accounts) if (a.team === name) a.team = undefined
+    this.store.settings.teams = this.store.settings.teams.filter((t) => t !== name)
     this.store.save()
     this.onChange()
   }
@@ -555,6 +586,24 @@ export class Manager {
     return this.lock(id, () => (this.live.has(id) ? this.use(account, this.live.get(id)!, work) : this.haunt(account, work)))
   }
 
+  /** When something was last sent for an account. */
+  readonly usedAt = new Map<string, number>()
+
+  /** Like borrow, but an account that is open keeps its page: the work gets one of its own beside it. */
+  async aside<T>(id: string, work: (live: Live, account: Account) => Promise<T>): Promise<T> {
+    const account = this.need(id), open = this.live.get(id)
+    if (!open) return this.borrow(id, work)
+    await this.remember(id, open).catch(() => {})
+    const live = Object.assign(await this.summon(account), { hidden: true, held: 1 }), { lastUrl } = account
+    try {
+      await this.load(account, live)
+      return await work(live, account)
+    } finally {
+      await this.release(account, live)
+      account.lastUrl = lastUrl
+    }
+  }
+
   private async use<T>(account: Account, live: Live, work: (live: Live, account: Account) => Promise<T>): Promise<T> {
     live.held++
     try {
@@ -604,7 +653,8 @@ export class Manager {
    * An account's real Muse in a small window that stays on top, in a space apart: neither the panel nor an extension in the
    * account's own window can see it.
    */
-  private mini = ''
+  /** Accounts in a small window of an assistant. */
+  private minis = new Set<string>()
   async openMini(account: Account, spot?: { left: number; top: number; width: number; height: number }): Promise<Live> {
     const { chrome } = this, live = await this.summon(account), empty = live.tab
     const { left, top, width, height } = spot ?? await chrome.page(empty, 'Runtime.evaluate', { expression: '({left:screen.availWidth-430,top:screen.availHeight-650,width:410,height:630})', returnByValue: true }).then((r) => r.result.value)
@@ -621,11 +671,11 @@ export class Manager {
     await chrome.page(tab, 'Page.navigate', { url: this.muse })
     await chrome.send('Browser.setWindowBounds', { windowId: (await chrome.send('Browser.getWindowForTarget', { targetId: tab })).windowId, bounds: { left, top, width, height } }).catch(() => {})
     await chrome.closePage(empty)
-    this.mini = account.id
+    this.minis.add(account.id)
     return live
   }
   rememberMini(account: Account, live: Live) { return this.remember(account.id, live).catch(() => {}) }
-  closeMini(account: Account, live: Live) { this.mini = ''; return this.release(account, live) }
+  closeMini(account: Account, live: Live) { this.minis.delete(account.id); return this.release(account, live) }
 
   private guardTab() { return [...this.chrome.targets.values()].find((t) => t.url === this.home + '/guard')?.targetId }
 
@@ -864,7 +914,7 @@ export class Manager {
     if (tab && this.guardIdle > 10) void this.chrome.send('Target.closeTarget', { targetId: tab }).catch(() => {})
   }
 
-  private watched() { return this.store.accounts.filter((a) => a.autoApprove && a.login !== 'out' && a.login !== 'blocked' && !this.live.has(a.id) && a.id !== this.mini) }
+  private watched() { return this.store.accounts.filter((a) => a.autoApprove && a.login !== 'out' && a.login !== 'blocked' && !this.live.has(a.id) && !this.minis.has(a.id)) }
 
   watchInfo() {
     const count = this.watched().length

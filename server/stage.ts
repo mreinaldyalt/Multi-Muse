@@ -59,6 +59,11 @@ export class Stage {
       // A bar came or went above the page, or this computer has other borders.
       if (now[0] < 60 && now[1] < 400) this.around = now
     }
+    if (turn !== this.turn) return
+    // Two frames on, what is in the window is the page at this size and nothing black is left.
+    await chrome.page(live.tab, 'Runtime.evaluate', { expression: 'new Promise((r)=>{setTimeout(r,500);requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(r,20)))})', awaitPromise: true }).catch(() => {})
+    if (turn !== this.turn) return
+    void chrome.window('bare ' + live.tab)
     live.minimized = false
   }
 

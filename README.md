@@ -30,37 +30,49 @@ jendela aplikasi, dan hanya jalan selama jendela aplikasinya tertutup.
 Geser akun di daftar kiri ke atas atau ke bawah, atau pilih akunnya lalu Alt+panah. Alt+1 sampai Alt+9 mengikuti urutan ini.
 Akun yang disematkan selalu di atas.
 
+## Kelompok
+
+Akun bisa dibagi per kelompok, misalnya Kerja dan Riset. Buat dan isi kelompok di **Kelola akun**, atau lewat **+ Kelompok**
+di daftar kiri. Akun juga bisa digeser ke kelompok lain. Nama kelompok berlaku di Broadcast dan di perintah asisten.
+
 ## Asisten
 
-Satu akun bisa disuruh mengatur akun lain lewat chat biasa. Di menu **Asisten**, pilih akunnya, lalu **Buka chat**: Muse yang
-asli terbuka di jendela kecil yang selalu di depan, bisa digeser dan diminimize. Contoh: "sapa akun1 sampai akun5".
+Akun yang dijadikan asisten bisa disuruh mengatur akun lain lewat chat biasa. Boleh lebih dari satu, dan tiap asisten bisa
+dibatasi ke satu kelompok. **Buka chat** membuka Muse yang asli di jendela kecil yang selalu di depan. Contoh:
+"sapa akun1 sampai akun5", atau "broadcast ke grup kerja: rapat jam 3, lampirkan jadwal.pdf".
 
 Asisten menulis baris `MM>` di jawabannya, dan program ini menjalankannya di latar untuk beberapa akun sekaligus:
-`chat`, `lihat`, `status`, `kuota`, `approve`, `buka`, `tutup`, `tambah`, `nama`, `label`, `sematkan`, `proxy`,
-`lanjutkan`, `hapus`, `pulihkan`, `aktivitas`, `batal`.
+`chat`, `broadcast`, `daftar`, `kelompok`, `lihat`, `status`, `kuota`, `approve`, `buka`, `tutup`, `tambah`, `nama`,
+`label`, `sematkan`, `proxy`, `lanjutkan`, `hapus`, `pulihkan`, `aktivitas`, `batal`.
 
-- Akun asisten dikirimi satu pesan aturan di awal. Setelah itu, data hanya dikirim kepadanya kalau Anda menanyakannya.
+- Akun asisten dikirimi satu pesan aturan di awal. Setelah itu, data hanya dikirim kalau Anda menanyakannya, dan satu
+  pesan singkat kalau ada perintah yang gagal.
+- Asisten tidak bisa menyuruh asisten lain.
 - Akun yang dihapus asisten disimpan di `data/sampah` bersama loginnya, dan bisa dipulihkan.
-- Asisten tidak bisa menjalankan perintah Windows, membaca cookie, atau membuka berkas di komputer.
+- Asisten tidak bisa menjalankan perintah Windows atau membaca cookie. Berkas yang bisa dikirimnya hanya yang Anda simpan
+  di halaman Broadcast.
 - Akun baru dibuat kosong. Login tetap Anda lakukan sendiri.
 
-## Extension Muse
+**Buka browser** di halaman yang sama memakai extension resmi "Muse from Meta" di jendela Chrome akun itu, supaya Muse bisa
+memakai situs web. Extension menolak alamat lokal, jadi tidak bisa membuka Multi Muse.
 
-Extension resmi "Muse from Meta" dipasang per akun di halaman yang sama, dan bekerja di **Jendela Chrome** akun itu untuk
-memakai situs web. Extension menolak alamat lokal, jadi tidak bisa membuka Multi Muse; untuk itu ada Asisten.
+## Kuota
+
+Kuota semua akun dibaca sendiri di latar, satu akun setiap kali: langsung untuk akun baru, setelah 30 menit untuk akun yang
+baru dipakai, dan tiap 6 jam untuk yang lain (bisa diubah di Pengaturan).
 
 ## Auto approve
 
-Tombol **Auto approve semua** menyalakannya untuk semua akun. Akun yang tertutup dicek bergiliran di latar tanpa membuka
-jendela. Berapa akun sekaligus tergantung RAM yang kosong, dan lamanya satu putaran tertulis di halaman Kelola akun.
+**Pengaturan > Auto approve semua akun** menyalakannya sekaligus. Akun yang tertutup dicek bergiliran di latar tanpa membuka
+jendela. Berapa akun sekaligus tergantung RAM yang kosong, dan lamanya satu putaran tertulis di sana.
 Izin di akun yang belum kena giliran menunggu sampai gilirannya. Untuk persetujuan langsung, buka akunnya.
 
 ## Halaman lain
 
-- **Broadcast**: satu pesan, boleh dengan lampiran sampai 20 MB, ke banyak akun.
-- **Grup**: beberapa akun mengerjakan satu pertanyaan. Bisa menjawab bersamaan, berdiskusi, dipimpin satu akun, atau saling memeriksa.
+- **Broadcast**: satu pesan ke semua akun atau kelompok tertentu, dengan sampai lima lampiran (masing-masing 20 MB).
+- **Diskusi**: beberapa akun mengerjakan satu pertanyaan. Bisa menjawab bersamaan, berdiskusi, dipimpin satu akun, atau saling memeriksa.
 - **Antrean**: sampai 200 prompt dibagi ke beberapa akun. Akun yang kuotanya habis dilewati.
-- **Pustaka**: prompt yang bisa diimpor dan diekspor sebagai SKILL.md, dan tautan Muse yang sering dibuka.
+- **Skill**: prompt yang bisa diimpor dan diekspor sebagai SKILL.md, dan tautan Muse yang sering dibuka.
 - **Panel akun**: label, sematan, proxy, zona waktu, riwayat kuota, simpan percakapan, dan lanjutkan percakapan di akun lain.
 - **Pengaturan**: cek kuota otomatis, ekspor cookie, dan cadangan berkata sandi.
 

@@ -1,8 +1,8 @@
 import { execFile } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { freemem, totalmem } from 'node:os'
-import { extname, join, normalize, sep } from 'node:path'
+import { extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { openInUsersBrowser } from './browser.ts'
 import { Chrome, sleep } from './chrome.ts'
@@ -15,11 +15,12 @@ import { spot, Stage } from './stage.ts'
 import { Vault } from './vault.ts'
 import { Batches, splitPrompts } from './batch.ts'
 import { lock, unlock } from './backup.ts'
-import { compose, handoffText, readChat, type Upload } from './chat.ts'
+import { compose, handoffText, readChat } from './chat.ts'
+import { Files } from './files.ts'
 import { Groups } from './group.ts'
 import { Shelf, toSkill } from './library.ts'
 import { parseProxy, timeProxy } from './proxy.ts'
-import { Assistant } from './assistant.ts'
+import { Assistants } from './assistant.ts'
 import { Tasks } from './tasks.ts'
 import type { Account, Cookie, Library, Settings, Snapshot } from './types.ts'
 
@@ -33,14 +34,19 @@ const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml',
 }
 
+/** The panel as it was when the program started: a newer one, put here meanwhile, would not fit this server. */
+const PAGES = new Map((readdirSync(DIST, { recursive: true }) as string[]).filter((f) => TYPES[extname(f)] && statSync(join(DIST, f)).isFile())
+  .map((f) => ['/' + f.replaceAll('\\', '/'), readFileSync(join(DIST, f))]))
+
 serveSite(new URL(MUSE).hostname)
 const store = new Store(DATA)
 const chrome = new Chrome(join(DATA, 'chrome'))
 const manager = new Manager(store, chrome, HOME, MUSE)
-const tasks = new Tasks(manager)
+const files = new Files(store)
+const tasks = new Tasks(manager, files)
 const groups = new Groups(manager)
 const batches = new Batches(manager)
-const assistant = new Assistant(manager)
+const assistants = new Assistants(manager, tasks, files)
 const shelf = new Shelf(store, () => manager.onChange())
 const screens = new Screens(manager, join(DATA, 'unggah'))
 const stage = new Stage(manager)
@@ -48,14 +54,13 @@ const stage = new Stage(manager)
 screens.shownElsewhere = () => !!manager.panelTab()
 const bring = (id: string) => { for (const l of listeners) l.write(`event: go\ndata: ${id}\n\n`) }
 chrome.onKey = (n) => { const a = store.accounts[n - 1]; if (a) bring(a.id) }
-assistant.onShow = bring
-assistant.measure = (id) => tasks.measure(id)
-assistant.onSay = (text, bad) => { for (const l of listeners) l.write(`event: say\ndata: ${JSON.stringify({ text, bad })}\n\n`) }
+assistants.onShow = bring
+assistants.onSay = tasks.onDone = (text, bad) => { for (const l of listeners) l.write(`event: say\ndata: ${JSON.stringify({ text, bad })}\n\n`) }
 const listeners = new Set<ServerResponse>()
 let memory: Snapshot['memory'] = null
 
 const snapshot = (): Snapshot => ({
-  accounts: manager.view(), assistant: assistant.state, settings: store.settings, log: store.log.slice(-200), broadcast: tasks.broadcast, watch: manager.watchInfo(),
+  accounts: manager.view(), assistants: assistants.view(), files: files.list, settings: store.settings, log: store.log.slice(-200), broadcast: tasks.broadcast, waiting: tasks.waiting, watch: manager.watchInfo(),
   collecting: manager.collecting,
   revs: { groups: groups.rev, batch: batches.rev, library: shelf.rev },
   chrome: { running: chrome.running, name: chrome.name, version: chrome.version }, memory,
@@ -94,7 +99,7 @@ async function measureMemory() {
   } catch { /* shown again at the next round */ }
 }
 setInterval(measureMemory, 20_000)
-setInterval(() => void tasks.keepUsage().catch(() => {}), 60_000)
+setInterval(() => void tasks.keepUsage().catch(() => {}), 10_000)
 
 // --- the panel's requests --------------------------------------------------------
 
@@ -107,8 +112,14 @@ const actions: Record<string, (b: Body) => unknown> = {
   'account/add': (b) => ({ id: manager.add(typeof b.name === 'string' ? b.name : undefined).id }),
   'account/change': (b) => manager.change(b.id, b),
   'account/approve-all': (b) => manager.approveAll(b.on === true),
-  'account/move': (b) => manager.move(b.id, Number(b.to)),
-  'account/remove': (b) => manager.remove(b.id),
+  'account/move': (b) => { if (typeof b.team === 'string') manager.change(b.id, { team: b.team }); manager.move(b.id, Number(b.to)) },
+  'account/remove': async (b) => { await assistants.remove(b.id); await manager.remove(b.id) },
+  'team/save': (b) => {
+    const old = String(b.old ?? ''), name = manager.saveTeam(old, String(b.name ?? ''), ids(b.ids))
+    assistants.renamed(old, name)
+    return { name }
+  },
+  'team/remove': (b) => manager.removeTeam(String(b.name)),
   'account/open': async (b) => { await manager.open(b.id) },
   'screen/input': (b) => screens.input(b.id, Array.isArray(b.events) ? b.events : []),
   'screen/away': (b) => screens.away(b.id, b.away === true),
@@ -123,8 +134,11 @@ const actions: Record<string, (b: Body) => unknown> = {
   'account/close': (b) => manager.close(b.id),
   'account/rest': (b) => manager.restNow(b.id),
   'account/extension': async (b) => { await manager.showExtension(b.id) },
-  'assistant/open': () => assistant.open(),
-  'assistant/choose': (b) => assistant.choose(b.id),
+  'assistant/open': (b) => assistants.open(b.id),
+  'assistant/save': (b) => assistants.save(b.id, b),
+  'assistant/remove': (b) => assistants.remove(b.id),
+  'file/add': (b) => { const f = files.add(b); push(); return f },
+  'file/remove': (b) => { files.remove(b.id); push() },
   'extension/talk': (b) => manager.talkExtension(b.id),
   'extension/state': (b) => manager.extensionState(b.id),
   'account/proxy': (b) => manager.setProxy(b.id, typeof b.address === 'string' ? b.address : null),
@@ -198,7 +212,6 @@ const actions: Record<string, (b: Body) => unknown> = {
     return { added }
   },
   'account/usage': async (b) => { await tasks.measure(b.id) },
-  'account/usages': async (b) => { void tasks.measureAll(ids(b.ids)) },
   'account/check': async (b) => { void tasks.check(ids(b.ids)) },
   'import/preview': (b) => {
     const items = (Array.isArray(b.files) ? b.files : []).flatMap((f: Body) => parseCookies(String(f.text ?? ''), nameFromFile(String(f.name ?? ''))))
@@ -236,11 +249,7 @@ const actions: Record<string, (b: Body) => unknown> = {
     if (!accounts.length) throw new Error('Belum ada cookie login di akun yang dipilih')
     return { text: encodeCookies(accounts), accounts: accounts.length }
   },
-  'broadcast/start': async (b) => { 
-    const f = b.file as Body | undefined
-    const file: Upload | undefined = f ? { name: String(f.name).slice(0, 200), type: String(f.type ?? ''), data: String(f.data ?? '') } : undefined
-    tasks.startBroadcast(ids(b.ids), String(b.text ?? ''), file)
-  },
+  'broadcast/start': (b) => { tasks.startBroadcast(ids(b.ids), String(b.text ?? ''), ids(b.files)) },
   'broadcast/cancel': () => tasks.cancelBroadcast(),
   'log/clear': () => { store.clearLog(); push() },
   settings: (b) => {
@@ -248,7 +257,7 @@ const actions: Record<string, (b: Body) => unknown> = {
     if (['fast', 'balanced', 'light'].includes(b.pace)) s.pace = b.pace
     if ([0, 5, 10, 30].includes(b.sleepAfter)) s.sleepAfter = b.sleepAfter
     if (['system', 'light', 'dark'].includes(b.theme)) s.theme = b.theme
-    if ([0, 6, 12, 24].includes(b.usageEvery)) s.usageEvery = b.usageEvery
+    if ([0, 6, 12, 24].includes(b.quotaEvery)) s.quotaEvery = b.quotaEvery
     if (typeof b.resume === 'boolean') s.resume = b.resume
     store.save()
     push()
@@ -328,9 +337,9 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     res.writeHead(to ? 302 : 204, to ? { location: to, 'cache-control': 'no-store' } : {})
     return res.end()
   }
-  const file = normalize(join(DIST, path === '/' ? 'index.html' : path))
-  if (!file.startsWith(DIST + sep) || !existsSync(file) || !TYPES[extname(file)]) return send(res, 404, 'text/plain', 'Tidak ada')
-  send(res, 200, TYPES[extname(file)], readFileSync(file), path.startsWith('/assets/') ? { 'cache-control': 'max-age=31536000, immutable' } : {})
+  const file = PAGES.get(path === '/' ? '/index.html' : path)
+  if (!file) return send(res, 404, 'text/plain', 'Tidak ada')
+  send(res, 200, TYPES[extname(path)] ?? TYPES['.html'], file, path.startsWith('/assets/') ? { 'cache-control': 'max-age=31536000, immutable' } : {})
 }
 
 // --- start and stop ---------------------------------------------------------------
@@ -380,7 +389,7 @@ server.listen(PORT, 'localhost', async () => {
   // With every window closed there is nothing left to do.
   let gone = 0
   setInterval(() => {
-    gone = chrome.running || listeners.size || batches.job?.running || groups.list.some((g) => g.running) ? 0 : gone + 1
+    gone = chrome.running || listeners.size || tasks.broadcast?.running || batches.job?.running || groups.list.some((g) => g.running) ? 0 : gone + 1
     if (gone >= 12) process.exit(0)
   }, 5000)
 })

@@ -4,6 +4,7 @@
   let { data }: { data: Snapshot } = $props()
   let shelf = $state<Library>({ prompts: [], links: [] })
   let draft = $state<{ id?: string; name: string; description: string; text: string } | null>(null)
+  let over = $state(false)
   let query = $state(''), target = $state(''), url = $state(''), title = $state('')
   let picker: HTMLInputElement
   const rev = $derived(data.revs.library)
@@ -15,7 +16,7 @@
   async function read(files: FileList | null) {
     if (!files?.length) return
     const r = await ask<{ count: number }>('library/import', { files: await Promise.all([...files].map(async (f) => ({ name: f.name, text: await f.text() }))) })
-    if (r) say(`${r.count} prompt diimpor`)
+    if (r) say(`${r.count} skill diimpor`)
     picker.value = ''
   }
   async function out(id: string, name: string) {
@@ -26,26 +27,24 @@
 </script>
 
 <section class="view">
-  <div class="top"><h1>Pustaka</h1>
+  <div class="top"><h1>Skill</h1><span class="gap"></span>{#if shelf.prompts.length > 6}<input id="cari-prompt" type="search" aria-label="Cari skill" placeholder="Cari skill" bind:value={query} />{/if}
     {#if able.length}<label class="goal" for="tujuan">Pakai di<select id="tujuan" value={goal} onchange={(e) => (target = e.currentTarget.value)}>{#each able as a}<option value={a.id}>{a.name}</option>{/each}</select></label>{/if}</div>
 
   {#if draft}
     <div class="form">
       <label for="p-nama">Nama<input id="p-nama" bind:value={draft.name} maxlength="80" /></label>
       <label for="p-ket">Kapan dipakai<input id="p-ket" bind:value={draft.description} maxlength="300" /></label>
-      <label for="p-isi">Isi prompt<textarea id="p-isi" rows="10" bind:value={draft.text}></textarea></label>
-      <div class="buttons"><button class="main" disabled={!draft.text.trim()} onclick={async () => { if (await ask('library/prompt', draft!)) draft = null }}>Simpan prompt</button><button onclick={() => (draft = null)}>Batal</button></div>
+      <label for="p-isi">Isi<textarea id="p-isi" rows="10" bind:value={draft.text}></textarea></label>
+      <div class="buttons"><button class="main" disabled={!draft.text.trim()} onclick={async () => { if (await ask('library/prompt', draft!)) draft = null }}>Simpan skill</button><button onclick={() => (draft = null)}>Batal</button></div>
     </div>
   {:else}
-    <div class="top sub"><h2>Prompt</h2><div class="buttons">{#if shelf.prompts.length > 6}<input id="cari-prompt" type="search" aria-label="Cari prompt" placeholder="Cari prompt" bind:value={query} />{/if}
-      <button onclick={() => picker.click()}>Impor SKILL.md</button><button class="main" onclick={() => (draft = { name: '', description: '', text: '' })}>Prompt baru</button></div></div>
-    <ul>{#each prompts as p (p.id)}
-      <li><div><b>{p.name}</b><p class="soft">{p.description || p.text}</p></div><div class="buttons">
-        <button disabled={!goal} title="Ditaruh di kotak pesan, belum dikirim" onclick={async () => { if (await ask('account/compose', { id: goal, text: p.text })) show(goal!) }}>Pakai</button>
-        <button onclick={() => cast(p.text)}>Broadcast</button>
-        <button class="bare" onclick={() => (draft = { ...p })}>Ubah</button><button class="bare" onclick={() => out(p.id, p.name)}>Ekspor</button>
-        <button class="bare danger" onclick={() => { if (confirm(`Hapus prompt ${p.name}?`)) void ask('library/remove', { id: p.id }) }}>Hapus</button></div></li>
-    {:else}<li class="soft">{shelf.prompts.length ? 'Tidak ada yang cocok' : 'Simpan prompt yang sering dipakai di sini, atau impor berkas SKILL.md.'}</li>{/each}</ul>
+    <div class="cards">
+      <div class={['drop', { over }]} role="group" aria-label="Tambah skill" ondragover={(e) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); e.stopPropagation(); over = true } }} ondragleave={() => (over = false)} ondrop={(e) => { e.preventDefault(); e.stopPropagation(); over = false; void read(e.dataTransfer?.files ?? null) }}>
+        <b>Letakkan SKILL.md di sini</b><div class="buttons"><button class="main" onclick={() => picker.click()}>Impor berkas</button><button onclick={() => (draft = { name: '', description: '', text: '' })}>Tulis sendiri</button></div></div>
+      {#each prompts as p (p.id)}<article><h2>{p.name}</h2><p class="soft">{p.description || p.text}</p>
+        <div class="buttons"><button disabled={!goal} title="Ditaruh di kotak pesan, belum dikirim" onclick={async () => { if (await ask('account/compose', { id: goal, text: p.text })) show(goal!) }}>Pakai</button><button onclick={() => cast(p.text)}>Broadcast</button></div>
+        <div class="buttons small"><button class="bare" onclick={() => (draft = { ...p })}>Ubah</button><button class="bare" onclick={() => out(p.id, p.name)}>Ekspor</button><button class="bare danger" onclick={() => { if (confirm(`Hapus skill ${p.name}?`)) void ask('library/remove', { id: p.id }) }}>Hapus</button></div></article>{/each}
+    </div>
 
     <h2 class="second">Tautan Muse</h2>
     <p class="soft">Simpan Space atau percakapan, lalu buka dengan akun mana pun yang punya akses.</p>
@@ -59,10 +58,13 @@
 </section>
 
 <style>
-  section { max-width: 940px }
-  .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px } .sub { margin: 22px 0 8px } .second { margin-top: 34px }
+  section { max-width: 1120px } form, section > ul { max-width: 760px } .gap { flex: 1 } .top > input { width: 180px !important }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; margin-top: 20px }
+  article, .drop { display: flex; flex-direction: column; gap: 10px; min-height: 172px; padding: 16px; border-radius: 10px } article { border: 1px solid var(--line); background: var(--side) } article p { flex: 1; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden }
+  .drop { justify-content: center; align-items: center; text-align: center; border: 1.5px dashed var(--edge) } .drop.over { border-color: var(--ink); background: var(--hover) } .small { margin: -4px -9px -6px } .small button { min-height: 28px; font-size: 13px; font-weight: 500 }
+  .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px } .second { margin-top: 34px }
   .goal { display: flex; align-items: center; gap: 10px; white-space: nowrap } .goal select { width: 190px }
-  .buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 6px } .buttons input { width: 170px }
+  .buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 6px }
   .form { display: grid; gap: 16px; margin-top: 18px } .form label { display: grid; gap: 6px; font-weight: 600 } .form input, .form textarea { font-weight: 400 }
   ul { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line) }
   li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--line) }

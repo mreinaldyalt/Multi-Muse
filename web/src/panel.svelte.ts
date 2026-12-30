@@ -58,7 +58,7 @@ export async function ask<T = object>(action: string, body: object = {}): Promis
 export type Tone = 'live' | 'wait' | 'bad' | 'calm' | 'off'
 export function status(a: AccountView): { text: string; tone: Tone } {
   if (a.phase === 'opening') return { text: 'Membuka', tone: 'calm' }
-  if (a.measuring) return { text: 'Memeriksa akun', tone: 'calm' }
+  if (a.measuring && a.phase === 'closed') return { text: 'Memeriksa akun', tone: 'calm' }
   if (a.pendingImport) return { text: 'Cookie siap dipasang', tone: 'calm' }
   if (a.waiting && a.phase === 'awake') return { text: 'Menunggu izin', tone: 'wait' }
   if (a.login === 'blocked') return { text: 'Dibatasi Meta', tone: 'bad' }

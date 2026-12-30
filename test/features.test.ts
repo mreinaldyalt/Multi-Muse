@@ -116,6 +116,9 @@ test('asisten: perintah dibaca sekali, yang lama tidak diulang', async () => {
   assert.deepEqual(commands('Oke.\nMM> chat akun1 | Halo | apa kabar?\nMM> buka @akun2.'), [
     { verb: 'chat', who: 'akun1', text: 'Halo | apa kabar?' }, { verb: 'buka', who: 'akun2', text: '' }])
   assert.deepEqual(commands('Oke. MM> chat A | satu MM> chat B | dua').map((c) => c.text), ['satu', 'dua'])
+  assert.deepEqual(commands('Kucek dulu.\nMM> daftar').map((c) => c.verb), ['daftar'])
+  assert.deepEqual(commands('Oke\nMM> ngawur akun1\nMM> kirim A | hai').map((c) => c.verb + c.who), ['unknownngawur', 'chatA'])
+  assert.deepEqual(commands('Baris MM> di jawabanku dijalankan program.'), [], 'hanya dibicarakan')
   const u = (text: string) => ({ role: 'user' as const, text }), a = (text: string) => ({ role: 'muse' as const, text })
   const old = [u('satu'), a('MM> buka A'), u('dua'), a('MM> buka B')]
   const o = new Orders()
@@ -152,6 +155,11 @@ test('asisten: satu perintah untuk banyak akun', async () => {
   assert.equal(names('semua'), all.map((a) => a.name).join())
   assert.equal(names('3'), 'Al-Bahar 86')
   assert.throws(() => names('akun1, budi'), /budi/)
+  const grouped = [{ name: 'akun1', team: 'Kerja' }, { name: 'akun2', team: 'Riset dan data' }, { name: 'akun3', team: 'Kerja' }, { name: 'akun4' }], of = (who: string) => targets(who, grouped).map((a) => a.name).join()
+  assert.equal(of('grup kerja'), 'akun1,akun3')
+  assert.equal(of('Riset dan data, akun4'), 'akun2,akun4')
+  assert.equal(of('kelompok Kerja dan akun4'), 'akun1,akun3,akun4')
+  assert.throws(() => of('kelompok Lain'), /Lain/)
   assert.throws(() => names(''))
 })
 
@@ -161,4 +169,45 @@ test('asisten: hasil dari program tidak memicu baca lagi atau hapus', async () =
   assert.equal(after('cek akun1', 'lihat akun1'), true)
   for (const order of ['lihat akun1', 'status semua', 'hapus akun1', 'approve semua | nyala']) assert.equal(after('Dari Multi Muse, isi chat:\nx', order), false, order)
   assert.equal(after('Dari Multi Muse, isi chat:\nx', 'chat akun2 | teruskan'), true)
+})
+
+test('asisten: kabar gagal boleh diperbaiki', async () => {
+  const { allowed, commands } = await import('../server/assistant.ts')
+  assert.equal(allowed(commands('MM> daftar')[0], [{ role: 'user', text: 'Dari Multi Muse, gagal: Perintah "x" tidak ada' }]), true)
+})
+
+test('kelompok: nama, isi, dan ganti nama', async () => {
+  const { Manager } = await import('../server/manager.ts')
+  const store = { accounts: [{ id: 'a', name: 'Satu' }, { id: 'b', name: 'Dua' }], settings: { teams: [] }, save() {}, account(id: string) { return this.accounts.find((a: any) => a.id === id) } } as any
+  const m = Object.assign(Object.create(Manager.prototype), { store, onChange() {} })
+  const teams = () => store.accounts.map((a: any) => a.team ?? '-').join()
+  m.saveTeam('', 'Kerja', ['a'])
+  assert.equal(teams(), 'Kerja,-')
+  m.saveTeam('Kerja', 'Kantor', ['b'])
+  assert.equal(teams(), '-,Kantor')
+  assert.deepEqual(store.settings.teams, ['Kantor'])
+  for (const bad of ['grup kantor', 'semua', '12', 'a|b', '  ', 'satu']) assert.throws(() => m.saveTeam('', bad, []), Error, bad)
+  m.change('a', { team: 'kelompok kantor' })
+  assert.equal(teams(), 'Kantor,Kantor')
+  m.removeTeam('Kantor')
+  assert.equal(teams(), '-,-')
+})
+
+test('berkas: disimpan, dicari, diganti', async () => {
+  const { Files } = await import('../server/files.ts')
+  const { Store } = await import('../server/store.ts')
+  const fs = await import('node:fs'), { join } = await import('node:path'), dir = fs.mkdtempSync(join((await import('node:os')).tmpdir(), 'mm-berkas-'))
+  try {
+    const f = new Files(new Store(dir)), data = (s: string) => Buffer.from(s).toString('base64')
+    f.add({ name: 'promo juli.png', type: 'image/png', data: data('satu') })
+    f.add({ name: 'harga, baru.pdf', data: data('dua') })
+    assert.equal(f.find('promo').name, 'promo juli.png')
+    assert.equal(f.find('terakhir').name, 'harga baru.pdf')
+    assert.throws(() => f.find('zzz'))
+    f.add({ name: 'PROMO juli.png', data: data('tiga') })
+    assert.equal(f.list.length, 2)
+    assert.equal(Buffer.from(f.load(f.find('promo juli.png').id).data, 'base64').toString(), 'tiga')
+    f.remove(f.find('harga').id)
+    assert.equal(fs.readdirSync(join(dir, 'berkas')).length, 1)
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 })

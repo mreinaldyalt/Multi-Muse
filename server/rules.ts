@@ -66,3 +66,6 @@ export function parseUsage(page: string, now: number): Usage | null {
   }
   return usage
 }
+
+/** A group's name as it is compared: "Grup Kerja" and "kerja" are the same one. */
+export const teamKey = (name: string) => name.trim().replace(/^(grup|group|kelompok)\s+/i, '').toLowerCase()

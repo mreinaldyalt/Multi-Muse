@@ -67,27 +67,28 @@ export async function attach(m: Manager, live: Live, file: Upload, cancelled: ()
 }
 
 /** Types one message into an account's chat and watches until it has really left. */
-export async function deliver(m: Manager, live: Live, text: string, cancelled: () => boolean, file?: Upload): Promise<Outcome> {
+export async function deliver(m: Manager, live: Live, text: string, cancelled: () => boolean, files: Upload[] = []): Promise<Outcome> {
   const step = act(m, live)
   const needle = text.split('\n')[0]
   const start = await ready(m, live, cancelled)
   if ('state' in start) return start
-  let attached: { name: string; before: object } | undefined
-  if (file) {
+  for (const [id, l] of [...m.live, ...m.ghosts]) if (l === live) m.usedAt.set(id, Date.now())
+  const attached: { name: string; before: object }[] = []
+  for (const file of files) {
     const before = await attach(m, live, file, cancelled)
     if ('state' in before) return before as Outcome
-    attached = { name: file.name, before }
+    attached.push({ name: file.name, before })
   }
   const stuck = await type(m, live, text, cancelled)
   if (stuck) return stuck
 
   // At most two presses, the second only when the text is still there seven seconds later.
   let presses = 0, pressedAt = 0, left = false, why = 'notready'
-  for (let i = 0; i < (file ? 60 : 18) && !left; i++) {
+  for (let i = 0; i < (files.length ? 60 : 18) && !left; i++) {
     await sleep(i ? 1200 : 500)
     if (cancelled() && !presses) return { state: 'cancelled' }
     const allow = presses === 0 || (presses < 2 && Date.now() - pressedAt >= 7000)
-    const reply = await step('send', { needle, allowClick: allow, clickedBefore: presses > 0, alternate: false, file: attached })
+    const reply = await step('send', { needle, allowClick: allow, clickedBefore: presses > 0, alternate: false, files: attached })
     if (reply?.clicked) { presses++; pressedAt = Date.now() }
     left = !!reply?.ok
     if (!left) why = reply?.reason ?? why
@@ -105,7 +106,7 @@ export async function deliver(m: Manager, live: Live, text: string, cancelled: (
     if (!other && Date.now() - since > 7000 && !signal.found && signal.composerHasText && !signal.isLogin) {
       other = true
       proof.reset()
-      await step('send', { needle, allowClick: true, clickedBefore: true, alternate: true, file: attached })
+      await step('send', { needle, allowClick: true, clickedBefore: true, alternate: true, files: attached })
     }
   }
   return { state: 'unsure', reason: 'Tidak ada bukti terkirim. Cek di akunnya sebelum mengulang' }

@@ -32,6 +32,9 @@
     const r = await run<{ ms: number }>('test', 'account/proxy-test', { id: a.id })
     if (r) say(`Proxy tersambung ke Muse dalam ${r.ms} ms`)
   }
+  async function extension() {
+    if (await run('extension', a.extension ? 'extension/talk' : 'account/extension', { id: a.id }) && !a.extension) say('Klik Add to Chrome di jendela yang terbuka')
+  }
   async function saveChat() {
     const r = await run<{ title: string; text: string }>('chat', 'account/chat', { id: a.id })
     if (r) save(`${a.name} - ${r.title}.md`, r.text)
@@ -58,7 +61,6 @@
   <p><span class="state {s.tone}">{s.text}</span></p>
 
   <div class="pair">
-    <button class="main" disabled={a.phase === 'opening'} onclick={() => show(a.id)}>Buka Muse</button>
     <button disabled={a.phase === 'opening'} onclick={() => ask('account/open', { id: a.id })}>Jendela Chrome</button>
     {#if a.phase === 'awake' && a.window}<button onclick={() => ask('account/rest', { id: a.id })}>Istirahatkan</button>{/if}
     {#if a.phase !== 'closed' && !a.hidden}<button onclick={() => ask('account/close', { id: a.id })}>Tutup</button>{/if}
@@ -68,12 +70,12 @@
     <input class="switch" type="checkbox" role="switch" checked={a.autoApprove} onchange={(e) => ask('account/change', { id: a.id, autoApprove: e.currentTarget.checked })} /></label>
 
   <div class="row"><span><b>Extension Muse</b><small>{a.extension ? 'Terpasang di jendela Chrome akun ini' : 'Dipasang di jendela Chrome akun ini, bukan di panel'}</small></span>
-    <button onclick={() => { localStorage.setItem('extension', a.id); location.hash = 'extension' }}>{a.extension ? 'Kelola' : 'Pasang'}</button></div>
+    <button disabled={!!working} onclick={extension}>{working === 'extension' ? 'Membuka' : a.extension ? 'Buka' : 'Pasang'}</button></div>
 
   <div class="row"><span><b>Kuota</b>
     {#if a.usage}<small>{[a.usage.plan, a.usage.weekly !== undefined && `${a.usage.weekly}% terpakai`, a.usage.reset && `reset ${a.usage.reset}`, a.usage.extra && `${a.usage.extra} token tambahan`].filter(Boolean).join(', ')}. Dicek {when(a.usage.at)}</small>
-    {:else}<small>Dibaca dari halaman Usage di Muse</small>{/if}</span>
-    <button disabled={a.measuring} onclick={() => ask('account/usage', { id: a.id })}>{a.measuring ? 'Memeriksa' : 'Cek'}</button></div>
+    {:else}<small>Dibaca sendiri sebentar lagi</small>{/if}</span>
+    <button disabled={a.measuring} onclick={() => ask('account/usage', { id: a.id })}>{a.measuring ? 'Membaca' : 'Perbarui'}</button></div>
 
   {#if history.length > 1}<div class="past" role="img" aria-label="Kuota terpakai, {history.length} pemeriksaan terakhir">{#each history as h}<i title="{when(h.at)}: {h.weekly}%" style:height="{Math.max(4, h.weekly!)}%"></i>{/each}</div>{/if}
 
@@ -89,6 +91,7 @@
     <small>http, https, atau socks5. Jendela akun ini ditutup dulu saat disimpan</small>
     <span class="pair"><button class="main" disabled={!address.trim() || !!working} onclick={() => setProxy(address)}>{working === 'proxy' ? 'Memasang' : 'Pasang'}</button>{#if a.proxy}<button disabled={!!working} onclick={() => setProxy(null)}>Lepas proxy</button>{/if}</span></div>{/if}
   <div class="row"><label for="zona"><b>Zona waktu</b></label><select id="zona" value={a.timezone ?? ''} onchange={(e) => ask('account/change', { id: a.id, timezone: e.currentTarget.value })}><option value="">Ikuti komputer</option>{#each ZONES as z}<option>{z}</option>{/each}</select></div>
+  {#if data.settings.teams.length}<div class="row"><label for="kelompok"><b>Kelompok</b></label><select id="kelompok" value={a.team ?? ''} onchange={(e) => ask('account/change', { id: a.id, team: e.currentTarget.value })}><option value="">Tanpa kelompok</option>{#each data.settings.teams as t}<option>{t}</option>{/each}</select></div>{/if}
   <div class="row"><label for="label"><b>Label</b></label><input id="label" class="tags" placeholder="kerja, utama" value={(a.tags ?? []).join(', ')} onchange={(e) => ask('account/change', { id: a.id, tags: e.currentTarget.value.split(',') })} /></div>
   <label class="row"><b>Sematkan di atas</b><input class="switch" type="checkbox" role="switch" checked={!!a.pinned} onchange={(e) => ask('account/change', { id: a.id, pinned: e.currentTarget.checked })} /></label>
 

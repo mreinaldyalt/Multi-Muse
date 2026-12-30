@@ -388,8 +388,10 @@
     if (args.clickedBefore && !stillHasText) { done('already'); return; }
     if (args.alternate && !stillHasText) { out.reason = 'textgone'; return; }
     // Never press send while the file is missing or still going up.
-    if (args.file && args.allowClick) {
-      if (!shows(evidence(args.file.name, comp), args.file.before)) { out.reason = 'nofile'; return; }
+    if (args.files && args.files.length && args.allowClick) {
+      for (var f = 0; f < args.files.length; f++) {
+        if (!shows(evidence(args.files[f].name, comp), args.files[f].before)) { out.reason = 'nofile'; return; }
+      }
       if (uploading(comp)) { out.reason = 'uploading'; return; }
     }
 

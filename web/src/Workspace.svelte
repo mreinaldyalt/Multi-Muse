@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { app, ask, say, show, status, type AccountView, type Library, type Snapshot } from './panel.svelte.ts'
+  import { app, ask, say, show, status, when, type AccountView, type Library, type Snapshot } from './panel.svelte.ts'
   import Native from './Native.svelte'
   import Screen from './Screen.svelte'
 
@@ -10,6 +10,21 @@
     ['perhatian', 'Perlu dilihat', (a) => (a.waiting && !a.autoApprove) || a.login === 'out' || a.login === 'blocked'],
   ]
   let filter = $state('semua'), query = $state('')
+  let folded = $state<string[]>(JSON.parse(localStorage.getItem('lipat') ?? '[]'))
+  $effect(() => localStorage.setItem('lipat', JSON.stringify(folded)))
+  let overTeam = $state<string | null>(null)
+  /** The group being made or changed; accounts are then ticked in the list itself. */
+  let draft = $state<{ old: string; name: string; ids: string[] } | null>(null)
+  function edit(old: string) {
+    draft = { old, name: old, ids: old ? data.accounts.filter((a) => a.team === old).map((a) => a.id) : [] }
+    filter = 'semua'; query = ''
+  }
+  async function keepTeam() {
+    if (await ask('team/save', draft!)) draft = null
+  }
+  async function dropTeam() {
+    if (await ask('team/remove', { name: draft!.old })) { say(`Kelompok ${draft!.old} dihapus. Akunnya tetap ada`); draft = null }
+  }
   let narrow = $state(localStorage.getItem('sempit') === '1')
   let shelf = $state<Library>({ prompts: [], links: [] })
   let sheet = $state<'' | 'lanjut' | 'tautan'>('')
@@ -19,6 +34,10 @@
   const test = $derived(FILTERS.find(([k]) => k === filter)![2])
   const rows = $derived(numbered.filter(({ a }) => test(a) && [a.name, ...(a.tags ?? [])].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
     .sort((x, y) => Number(!!y.a.pinned) - Number(!!x.a.pinned)))
+  // Accounts by group, once there are groups; those without one come last.
+  const sections = $derived(data.settings.teams.length && !draft
+    ? [...data.settings.teams, ''].map((team) => ({ team, head: true, rows: rows.filter(({ a }) => (a.team ?? '') === team) })).filter((p) => p.rows.length || (p.team && filter === 'semua' && !query))
+    : [{ team: '', head: false, rows }])
   const current = $derived(data.accounts.find((a) => a.id === id) ?? null)
   const asking = $derived(data.accounts.filter((a) => a.waiting && !a.autoApprove && a.id !== id))
   const usable = $derived(data.accounts.filter((a) => a.id !== id && a.login !== 'out' && a.login !== 'blocked').sort((x, y) => (x.usage?.weekly ?? 50) - (y.usage?.weekly ?? 50)))
@@ -51,14 +70,16 @@
   function put() {
     if (held && over && held !== over.id) {
       const from = place(held), to = place(over.id) + (over.after ? 1 : 0)
-      void ask('account/move', { id: held, to: to > from ? to - 1 : to })
+      void ask('account/move', { id: held, to: to > from ? to - 1 : to, team: data.accounts.find((a) => a.id === over!.id)?.team ?? '' })
     }
     held = ''; over = null
   }
   function step(e: KeyboardEvent, a: AccountView) {
     if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return
     e.preventDefault()
-    void ask('account/move', { id: a.id, to: Math.max(0, place(a.id) + (e.key === 'ArrowUp' ? -1 : 1)) })
+    // Past its neighbour in the same group, whatever lies between them in the whole list.
+    const near = data.accounts.filter((x) => x.team === a.team && !x.pinned === !a.pinned), next = near[near.findIndex((x) => x.id === a.id) + (e.key === 'ArrowUp' ? -1 : 1)]
+    if (next) void ask('account/move', { id: a.id, to: place(next.id) })
   }
   async function toWindow() {
     if (await run('jendela', 'account/open', { id })) say('Akun dibuka di jendela Chrome')
@@ -73,21 +94,33 @@
         <button class="bare" aria-pressed={filter === key} onclick={() => (filter = key)}>{label} <span class="soft">{data.accounts.filter(match).length}</span></button>{/each}</div>
       {#each asking.slice(0, 3) as a (a.id)}<button class="asking" onclick={() => show(a.id)}><span>{a.name} menunggu izin</span><b>Buka</b></button>{/each}
     {/if}
+    {#if draft && !narrow}<form class="draft" onsubmit={(e) => { e.preventDefault(); void keepTeam() }}>
+      <!-- svelte-ignore a11y_autofocus -->
+      <input id="kelompok-nama" aria-label="Nama kelompok" placeholder="Nama kelompok" maxlength="30" autofocus bind:value={draft.name} />
+      <span class="soft">Centang akunnya di bawah. {draft.ids.length} dipilih</span>
+      <div><button class="main" disabled={!draft.name.trim()}>Simpan</button><button type="button" onclick={() => (draft = null)}>Batal</button>{#if draft.old}<button type="button" class="bare danger" onclick={dropTeam}>Hapus</button>{/if}</div></form>{/if}
     <nav>
-      {#each rows as { a, n } (a.id)}
+      {#each sections as part (part.team)}
+        {#if part.head}<div class={['team', { over: overTeam === part.team }]} role="group" aria-label={part.team || 'Tanpa kelompok'} ondragover={(e) => { if (!held) return; e.preventDefault(); over = null; overTeam = part.team }} ondragleave={() => (overTeam = null)} ondrop={(e) => { if (held) { e.preventDefault(); void ask('account/change', { id: held, team: part.team }); held = ''; overTeam = null } }}>
+          <button class="bare fold" aria-expanded={!folded.includes(part.team)} onclick={() => (folded = folded.includes(part.team) ? folded.filter((t) => t !== part.team) : [...folded, part.team])}><i>{folded.includes(part.team) ? '▸' : '▾'}</i><b>{part.team || 'Tanpa kelompok'}</b><span class="soft">{part.rows.length}</span></button>
+          {#if part.team && !narrow}<button class="bare change" onclick={() => edit(part.team)}>Ubah</button>{/if}</div>{/if}
+        {#if !part.head || !folded.includes(part.team) || query}{#each part.rows as { a, n } (a.id)}
         {@const s = status(a)}
-        <a href="#muse/{a.id}" aria-current={a.id === id ? 'page' : undefined} title={narrow ? `${a.name}. ${s.text}` : 'Geser untuk mengatur urutan'}
+        {#if draft && !narrow}<label class="tick"><input type="checkbox" checked={draft.ids.includes(a.id)} onchange={(e) => { if (draft) draft.ids = e.currentTarget.checked ? [...draft.ids, a.id] : draft.ids.filter((x) => x !== a.id) }} /><span class="mark" style:background={a.color}>{n}</span><span class="who"><b>{a.name}</b>{#if a.team}<small>{a.team}</small>{/if}</span></label>
+        {:else}<a href="#muse/{a.id}" aria-current={a.id === id ? 'page' : undefined} title={narrow ? `${a.name}. ${s.text}` : 'Geser untuk mengatur urutan'}
           class={{ held: held === a.id, above: over?.id === a.id && !over.after, below: over?.id === a.id && over.after }} draggable="true" onkeydown={(e) => step(e, a)}
-          ondragstart={(e) => { held = a.id; e.dataTransfer!.effectAllowed = 'move'; e.dataTransfer!.setData('text/plain', a.name) }} ondragend={() => { held = ''; over = null }}
-          ondragover={(e) => { if (!held) return; e.preventDefault(); const r = e.currentTarget.getBoundingClientRect(); over = { id: a.id, after: e.clientY > r.top + r.height / 2 } }}
+          ondragstart={(e) => { held = a.id; e.dataTransfer!.effectAllowed = 'move'; e.dataTransfer!.setData('text/plain', a.name) }} ondragend={() => { held = ''; over = null; overTeam = null }}
+          ondragover={(e) => { if (!held) return; e.preventDefault(); const r = e.currentTarget.getBoundingClientRect(); overTeam = null; over = { id: a.id, after: e.clientY > r.top + r.height / 2 } }}
           ondrop={(e) => { if (held) { e.preventDefault(); put() } }}>
           <span class="mark" style:background={a.color}>{n}<i class={s.tone}></i></span>
           {#if !narrow}<span class="who"><b>{a.name}</b><small class={s.tone}>{s.text}</small></span>
             {#if a.usage?.weekly !== undefined}<span class="quota" title="Kuota mingguan terpakai"><i><i class={tone(a.usage.weekly)} style:width="{a.usage.weekly}%"></i></i>{a.usage.weekly}%</span>{/if}{/if}
-        </a>
-      {:else}<p class="soft none">{data.accounts.length ? 'Tidak ada yang cocok' : 'Belum ada akun'}</p>{/each}
+        </a>{/if}
+        {/each}{/if}
+      {/each}
+      {#if !rows.length}<p class="soft none">{data.accounts.length ? 'Tidak ada yang cocok' : 'Belum ada akun'}</p>{/if}
     </nav>
-    <footer><button class="bare" onclick={() => (narrow = !narrow)} aria-label={narrow ? 'Lebarkan daftar akun' : 'Sempitkan daftar akun'}>{narrow ? '»' : '« Sempitkan'}</button>{#if !narrow}<span class="soft">{open} siap pindah</span>{/if}</footer>
+    <footer><button class="bare" onclick={() => (narrow = !narrow)} aria-label={narrow ? 'Lebarkan daftar akun' : 'Sempitkan daftar akun'}>{narrow ? '»' : '« Sempitkan'}</button>{#if !narrow && data.accounts.length && !draft}<button class="bare" title="{open} akun terbuka" onclick={() => edit('')}>+ Kelompok</button>{/if}</footer>
   </aside>
 
   <section>
@@ -97,7 +130,7 @@
         <h1>{current.name}</h1>
         <label class="auto"><input class="switch" type="checkbox" role="switch" checked={current.autoApprove} onchange={(e) => ask('account/change', { id, autoApprove: e.currentTarget.checked })} />Auto approve</label>
         <span class="gap"></span>
-        <button disabled={current.measuring} onclick={() => run('kuota', 'account/usage', { id })}>{current.measuring ? 'Memeriksa kuota' : current.usage?.weekly !== undefined ? `Kuota ${current.usage.weekly}%` : 'Cek kuota'}</button>
+        {#if current.usage?.weekly !== undefined}<span class="soft" title="Dibaca {when(current.usage.at)}{current.usage.reset ? `, reset ${current.usage.reset}` : ''}. Diperbarui sendiri">Kuota terpakai {current.usage.weekly}%</span>{/if}
         {#if best && best.id !== id}<button title="{best.name}, {best.usage!.weekly}% terpakai" onclick={() => show(best.id)}>Kuota terlonggar</button>{/if}
         {#if usable.length}<button aria-expanded={sheet === 'lanjut'} onclick={() => (sheet = sheet === 'lanjut' ? '' : 'lanjut')}>Lanjutkan di akun lain</button>{/if}
         <button aria-expanded={sheet === 'tautan'} onclick={() => (sheet = sheet === 'tautan' ? '' : 'tautan')}>Tautan</button>
@@ -134,6 +167,10 @@
   nav a { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 4px 8px; border-radius: 7px; color: inherit; text-decoration: none }
   nav a:hover { background: var(--hover) } nav a[aria-current] { background: var(--bg); box-shadow: inset 0 0 0 1px var(--edge) }
   nav a.held { opacity: .45 } nav a.above { box-shadow: inset 0 2px var(--ink) } nav a.below { box-shadow: inset 0 -2px var(--ink) }
+  .tick { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 4px 8px; border-radius: 7px; cursor: pointer } .tick:hover { background: var(--hover) }
+  .team { display: flex; align-items: center; margin-top: 8px; border-radius: 7px } .team.over { box-shadow: inset 0 0 0 2px var(--ink) } .fold { flex: 1; justify-content: flex-start; min-height: 32px; padding: 0 8px } .fold i { width: 12px; font-style: normal; color: var(--soft) } .fold b { font-weight: 650; overflow: hidden; text-overflow: ellipsis } .change { min-height: 28px; font-size: 13px; color: var(--soft) }
+  .narrow .fold { justify-content: center; padding: 0 } .narrow .fold i, .narrow .fold span { display: none } .narrow .fold b { font-size: 11px }
+  .draft { display: grid; gap: 8px; padding: 4px 12px 12px; border-bottom: 1px solid var(--line) } .draft div { display: flex; gap: 6px } .draft span { font-size: 13px }
   .narrow nav { padding: 8px 6px } .narrow nav a { justify-content: center }
   .mark { position: relative; flex: none; display: grid; place-content: center; min-width: 28px; height: 28px; padding: 0 4px; border-radius: 6px; color: #fff; font-weight: 650; font-size: 13px }
   .mark > i { position: absolute; right: -3px; bottom: -3px; width: 10px; height: 10px; border: 2px solid var(--side); border-radius: 50%; background: var(--soft) } .mark > i.off, .mark > i.calm { display: none } .mark > i.live { background: var(--live) } .mark > i.wait { background: var(--wait) } .mark > i.bad { background: var(--bad) }
@@ -142,7 +179,7 @@
   footer { display: flex; align-items: center; justify-content: space-between; padding: 6px 12px 6px 6px; border-top: 1px solid var(--line); font-size: 13px } .none { padding: 14px 8px }
   section { display: flex; flex-direction: column; min-height: 0 }
   .bar { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 6px 12px; border-bottom: 1px solid var(--line); flex-wrap: wrap } .bar > * { flex: none } .bar button { min-height: 32px; padding: 0 11px } .gap { flex: 1 !important }
-  .bar h1 { font-size: 16px; padding: 0 4px } .icon { width: 32px; padding: 0 !important; font-size: 17px } .auto { display: flex; align-items: center; gap: 8px; color: var(--soft); cursor: pointer } .pair { display: flex; gap: 8px } .bar .pair { gap: 0 }
+  .bar h1 { font-size: 16px; padding: 0 4px } .icon { width: 32px; padding: 0 !important; font-size: 17px } .auto { display: flex; align-items: center; gap: 9px; min-height: 36px; padding: 0 10px; border-radius: 6px; color: var(--soft); cursor: pointer; user-select: none } .auto:hover { background: var(--hover); color: var(--ink) } .pair { display: flex; gap: 8px } .bar .pair { gap: 0 }
   .bar button[aria-expanded='true'] { background: var(--hover) }
   .sheet, .prompts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line) } .sheet { background: var(--side) } .sheet select { width: 220px } .sheet input { flex: 1 1 220px; width: auto }
   .prompts { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-block: 6px } .prompts button { flex: none; min-height: 28px; padding: 0 10px; font-size: 13px }

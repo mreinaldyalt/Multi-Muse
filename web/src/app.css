@@ -47,10 +47,11 @@ textarea { resize: vertical; line-height: 1.5 }
 input[type='checkbox'], input[type='radio'] { width: 16px; height: 16px; margin: 0; accent-color: var(--ink) }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px }
 
-.switch { appearance: none; position: relative; width: 34px !important; height: 20px !important; border: 1px solid var(--edge); border-radius: 10px; background: var(--side); cursor: pointer; transition: background .12s }
-.switch::after { content: ''; position: absolute; inset: 2px auto 2px 2px; width: 14px; border-radius: 50%; background: var(--soft); transition: transform .12s }
-.switch:checked { background: var(--live); border-color: var(--live) }
-.switch:checked::after { transform: translateX(14px); background: var(--bg) }
+.switch { appearance: none; flex: none; position: relative; width: 40px !important; height: 24px !important; margin: 0; border: 0; border-radius: 12px; background: light-dark(#a9ada5, #50554f); cursor: pointer; transition: background .12s }
+.switch::before { content: ''; position: absolute; inset: -8px } /* easier to hit than it looks */
+.switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / .3); transition: translate .12s }
+.switch:checked { background: light-dark(#0b7a4b, #2fa36c) }
+.switch:checked::after { translate: 16px }
 
 .state { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap }
 .state::before { content: ''; flex: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor }

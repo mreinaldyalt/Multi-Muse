@@ -11,7 +11,7 @@
   import SettingsView from './SettingsView.svelte'
   import Workspace from './Workspace.svelte'
 
-  const VIEWS = [['muse', 'Muse'], ['akun', 'Kelola akun'], ['broadcast', 'Broadcast'], ['grup', 'Grup'], ['antrean', 'Antrean'], ['extension', 'Asisten'], ['pustaka', 'Pustaka'], ['aktivitas', 'Aktivitas'], ['pengaturan', 'Pengaturan']] as const
+  const VIEWS = [['muse', 'Muse'], ['akun', 'Kelola akun'], ['broadcast', 'Broadcast'], ['grup', 'Diskusi'], ['antrean', 'Antrean'], ['extension', 'Asisten'], ['pustaka', 'Skill'], ['aktivitas', 'Aktivitas'], ['pengaturan', 'Pengaturan']] as const
   const current = () => VIEWS.find(([key]) => key === location.hash.slice(1).split('/')[0])?.[0] ?? 'muse'
   const named = () => (current() === 'muse' ? location.hash.split('/')[1] ?? '' : '')
   let view = $state(current())
@@ -31,6 +31,8 @@
     else delete document.documentElement.dataset.theme
   })
 
+  // More than these are opened from their own page.
+  const helpers = $derived((panel.data?.assistants ?? []).map((s) => ({ s, name: panel.data!.accounts.find((a) => a.id === s.account)?.name ?? '' })).slice(0, 2))
   const gb = (mb: number) => (mb / 1024).toLocaleString('id-ID', { maximumFractionDigits: 1 }) + ' GB'
 
   function key(e: KeyboardEvent) {
@@ -61,7 +63,8 @@
       <span class={["memory", { low: m.freeMb < 800 }]} title="Perkiraan memori semua jendela Muse, dan sisa RAM komputer">Muse {gb(m.chromeMb)}, RAM sisa {gb(m.freeMb)}</span>
     {/if}
     <button onclick={() => importer.show()}>Impor cookie</button>
-    <button class="main" title="Satu akun yang mengatur akun lain, di jendela kecil" onclick={() => { if (panel.data?.assistant.account) void ask('assistant/open'); else location.hash = 'extension' }}>Chat asisten</button>
+    {#each helpers as { s, name } (s.account)}<button class="main helper" title="Chat asisten {name}" onclick={() => ask('assistant/open', { id: s.account })}>Chat {helpers.length === 1 ? 'asisten' : s.job || name}</button>
+    {:else}<button class="main" onclick={() => (location.hash = 'extension')}>Chat asisten</button>{/each}
   </header>
 
   {#if !panel.online && panel.data}
@@ -95,6 +98,7 @@
   nav a:hover { color: var(--ink) }
   nav a[aria-current] { color: var(--ink); border-bottom-color: var(--ink) }
   .memory { color: var(--soft); white-space: nowrap }
+  .helper { display: block; max-width: 150px; overflow: hidden; text-overflow: ellipsis } .helper + .helper { margin-left: -12px }
   .memory.low { color: var(--wait) }
   .offline { grid-row: 2; padding: 9px 28px; background: var(--bad-bg); color: var(--bad) }
   main { grid-row: 3; overflow: auto }
@@ -103,7 +107,7 @@
   /* Muse lies over the rest there. */
   .toast.app { left: 12px; bottom: 56px; translate: none; max-width: 240px }
   .toast.bad { background: var(--bad); color: light-dark(#fff, #230806) }
-  @media (max-width: 1240px) { .memory { display: none } }
+  @media (max-width: 1500px) { .memory { display: none } }
   @media (max-width: 760px) {
     header { flex-wrap: wrap; gap: 0 12px; padding: 8px 16px 0 }
     strong { margin-right: auto }

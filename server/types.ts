@@ -27,6 +27,8 @@ export type Account = {
   lastUrl?: string
   pinned?: boolean
   tags?: string[]
+  /** The group it belongs to, by name. */
+  team?: string
   /** How its proxy is shown; the full address is kept locked away. */
   proxy?: string
   proxyPort?: number
@@ -42,18 +44,23 @@ export type Settings = {
   /** Minutes a minimised account stays loaded; 0 never puts it to rest. */
   sleepAfter: number
   theme: 'system' | 'light' | 'dark'
-  /** Hours between quota checks nobody asked for; 0 never. */
-  usageEvery: number
+  /** Hours after which an account's quota is read again by itself; 0 never. */
+  quotaEvery: number
   /** Bring back the auto approve accounts when the program starts. */
   resume: boolean
+  /** The groups accounts can belong to, in the order they are shown. */
+  teams: string[]
 }
 
 export type Phase = 'closed' | 'opening' | 'awake' | 'resting'
 export type LogKind = 'approve' | 'broadcast' | 'cookie' | 'login' | 'error' | 'info'
 export type LogEntry = { at: number; account?: string; kind: LogKind; text: string; detail?: string }
 
-/** The account that runs the others; `taught` is the one that has been told how, `spot` where its small window was. */
-export type Assistant = { account: string; taught: string; open: boolean; spot?: { left: number; top: number; width: number; height: number } }
+/** An account that runs others: what the user has it for, the group it is kept to ('' for every account), and where its small window was. */
+export type Assistant = { account: string; job: string; team: string; open: boolean; spot?: { left: number; top: number; width: number; height: number } }
+
+/** A file kept for sending along. */
+export type StoredFile = { id: string; name: string; type: string; size: number; at: number }
 
 /** How far an account's extension is from being able to use the browser. */
 export interface ExtensionState { window: boolean; side: boolean; browse: boolean | null; says: string }
@@ -79,7 +86,7 @@ export type AccountView = Omit<Account, 'imported' | 'lastUrl' | 'proxyPort'> & 
 }
 
 export type SendState = 'queued' | 'sending' | 'sent' | 'failed' | 'unsure' | 'cancelled'
-export type Broadcast = { id: number; text: string; file?: string; running: boolean; items: { id: string; state: SendState; reason?: string }[] }
+export type Broadcast = { id: number; text: string; files: string[]; by?: string; running: boolean; items: { id: string; state: SendState; reason?: string }[] }
 
 export type GroupMessage = { at: number; from: string; text: string; stage?: string; state: 'thinking' | 'done' | 'failed'; reason?: string }
 export type Group = {
@@ -98,10 +105,13 @@ export type Snapshot = {
   /** Raised when one of these changed; the panel then asks for it, as they can be long. */
   revs: { groups: number; batch: number; library: number }
   accounts: AccountView[]
-  assistant: Assistant
+  assistants: Assistant[]
+  files: StoredFile[]
   settings: Settings
   log: LogEntry[]
   broadcast: Broadcast | null
+  /** Broadcasts that start after this one. */
+  waiting: number
   /** The round of auto approve over accounts without a window, and about how long one takes. */
   watch: { on: boolean; count: number; minutes: number }
   chrome: { running: boolean; name: string; version: string }

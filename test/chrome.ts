@@ -59,6 +59,7 @@ const cookie = (value: string) => [{ domain: '127.0.0.1', name: 'session_token',
 let failed = false
 try {
   await until('program menyala tanpa membuka Chrome', (s) => !s.chrome.running)
+  await call('settings', { quotaEvery: 0 })
   for (const [headers, why] of [[{}, 'tanpa tanda'], [{ 'x-multi-muse': '1', 'sec-fetch-site': 'cross-site' }, 'dari situs lain']] as const) {
     assert.equal((await fetch(`${HOME}/api/export`, { method: 'POST', headers, body: '{}' })).status, 403, why)
   }

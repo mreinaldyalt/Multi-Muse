@@ -1,5 +1,5 @@
 // Looks after the windows Multi Muse works in: keeps them off the taskbar and out of Alt+Tab, and lays the one being used
-// over its place in the panel, without tabs and address bar. Orders come in as lines: show, hide, end.
+// over its place in the panel, without tabs and address bar. Orders come in as lines: show, bare, hide.
 // Those start out minimised with an empty page, or are the one that keeps Chrome alive. A window the user asks for never
 // does, as it opens with a page of ours, so it is left alone.
 using System;
@@ -36,6 +36,8 @@ static class Hide {
   [DllImport("user32")] static extern bool AttachThreadInput(uint from, uint to, bool on);
   struct Rect { public int l, t, r, b; }
   [DllImport("user32")] static extern int GetMessage(out Message m, IntPtr window, uint from, uint to);
+  [DllImport("user32")] static extern IntPtr SetTimer(IntPtr window, IntPtr id, uint ms, IntPtr call);
+  [DllImport("user32")] static extern bool KillTimer(IntPtr window, IntPtr id);
   [DllImport("user32")] static extern bool PostThreadMessage(uint thread, uint what, IntPtr a, IntPtr b);
   [DllImport("kernel32")] static extern uint GetCurrentThreadId();
   [StructLayout(LayoutKind.Sequential)] struct Message { public IntPtr window; public uint what; public IntPtr a, b; public uint time; public int x, y; }
@@ -49,6 +51,8 @@ static class Hide {
   static readonly Dictionary<string, IntPtr> named = new Dictionary<string, IntPtr>();
   static readonly Queue<string> orders = new Queue<string>();
   static IntPtr panel, shown, typing, before; // the last two are where the user is, and was
+  static IntPtr leaving; // still in view until the one shown has drawn itself
+  static int openW, openH; // how much of the shown one may be seen so far
   static int changed, stolen = Environment.TickCount - 10000;
   static bool byUser = true;
   static int[] place; // in the panel's page: left, top, width, height; size of that page; then of Muse's own window the border and what is above its page
@@ -62,6 +66,12 @@ static class Hide {
     // Measured here: a page is sometimes told an old size of its own window. The border is as wide on three sides.
     int side = Math.Max(0, (p.r - p.l - place[4]) / 2), left = p.l + side, top = p.b - side - place[5];
     SetWindowPos(shown, IntPtr.Zero, left + place[0] - place[6], top + place[1] - place[7], place[2] + 2 * place[6], place[3] + place[7] + place[6], 0x10);
+  }
+
+  /** A window that was hidden or has just grown is black until Chrome draws it, so that part is cut off until then. */
+  static void Cut(int w, int h) {
+    openW = w; openH = h;
+    SetWindowRgn(shown, CreateRectRgn(place[6], place[7], place[6] + w, place[7] + h), true);
   }
 
   static void Away(IntPtr window) {
@@ -78,18 +88,28 @@ static class Hide {
       if (panel == IntPtr.Zero) { Say("nopanel"); return; }
       place = Array.ConvertAll(w[2].Split(','), int.Parse);
       if (old != window) {
+        // Passed over before it was ever seen: the one before it is still what the user sees.
+        if (old != IntPtr.Zero && openW == 0) Away(old);
+        else if (old != IntPtr.Zero) { if (leaving != IntPtr.Zero) Away(leaving); leaving = old; }
+        if (leaving == window) leaving = IntPtr.Zero;
+        openW = openH = 0;
         SetLong(window, -8, panel);
         SetLong(window, -20, new IntPtr((GetLong(window, -20).ToInt64() | 0x80) & ~0x40000L));
       }
       shown = window;
-      SetWindowRgn(window, CreateRectRgn(place[6], place[7], place[6] + place[2], place[7] + place[3]), true);
+      Cut(Math.Min(openW, place[2]), Math.Min(openH, place[3]));
       Lay();
       ShowWindow(window, 4);
-      if (old != window && old != IntPtr.Zero) Away(old);
       Rect now;
       GetWindowRect(window, out now);
       Say("shown " + w[1] + " " + (now.r - now.l) + " " + (now.b - now.t));
-    } else if (w[0] == "hide" && shown != IntPtr.Zero) { window = shown; shown = IntPtr.Zero; Away(window); }
+    } else if (w[0] == "bare" && named.TryGetValue(w[1], out window) && window == shown) {
+      Cut(place[2], place[3]);
+      if (leaving != IntPtr.Zero) { window = leaving; leaving = IntPtr.Zero; Away(window); }
+    } else if (w[0] == "hide") {
+      if (leaving != IntPtr.Zero) { window = leaving; leaving = IntPtr.Zero; Away(window); }
+      if (shown != IntPtr.Zero) { window = shown; shown = IntPtr.Zero; Away(window); }
+    }
     Keys(GetForegroundWindow());
   }
 
@@ -111,7 +131,7 @@ static class Hide {
     int now = Environment.TickCount;
     bool chosen = Down(1) || Down(2) || Down(0x12) || Down(0x5B);
     if (process == chrome && window != typing) {
-      bool work = window != shown && (ours.Contains(window) || IsIconic(window));
+      bool work = window != shown && window != leaving && (ours.Contains(window) || IsIconic(window));
       if (work) stolen = now;
       if (work || (now - stolen < 700 && !chosen && !(window == shown && typing == panel))) { Back(); return; }
     }
@@ -120,6 +140,8 @@ static class Hide {
   }
   static bool Down(int key) { return (GetAsyncKeyState(key) & 0x8001) != 0; }
   static void Back() {
+    // In the middle of a click it would be lost, so that is waited for.
+    if ((GetAsyncKeyState(1) & 0x8000) != 0) { SetTimer(IntPtr.Zero, IntPtr.Zero, 60, IntPtr.Zero); return; }
     if (typing == IntPtr.Zero || !IsWindowVisible(typing) || IsIconic(typing)) return;
     uint process, me = GetCurrentThreadId(), front = GetWindowThreadProcessId(GetForegroundWindow(), out process);
     if (process != chrome) return; // the user is in another program by now
@@ -142,7 +164,7 @@ static class Hide {
     GetWindowThreadProcessId(window, out process);
     if (process != chrome) return;
     if (window == panel) { Lay(); return; }
-    if (window == shown) return;
+    if (window == shown || window == leaving) return;
     if (!ours.Contains(window)) {
       if (!IsWindowVisible(window)) return;
       var text = new StringBuilder(256);
@@ -188,8 +210,9 @@ static class Hide {
       if (obj != 0 || child != 0) return;
       if (what == 0x8001) {
         born.Remove(window); ours.Remove(window);
-        if (window == panel) { panel = IntPtr.Zero; shown = IntPtr.Zero; }
+        if (window == panel) { panel = IntPtr.Zero; shown = IntPtr.Zero; leaving = IntPtr.Zero; }
         if (window == shown) shown = IntPtr.Zero;
+        if (window == leaving) leaving = IntPtr.Zero;
         foreach (var n in new List<string>(named.Keys)) if (named[n] == window) named.Remove(n);
       } else if (what == 3) { Front(window); Keys(window); }
       else Look(window);
@@ -213,6 +236,11 @@ static class Hide {
       PostThreadMessage(main, 0x12, IntPtr.Zero, IntPtr.Zero);
     }) { IsBackground = true }.Start();
     while (GetMessage(out m, IntPtr.Zero, 0, 0) > 0) {
+      if (m.what == 0x113) {
+        KillTimer(IntPtr.Zero, m.a);
+        var front = GetForegroundWindow();
+        if (front != typing && front != shown && ours.Contains(front)) Back();
+      }
       if (m.what == 0x312) Say("key " + m.a.ToInt64());
       while (true) {
         string order;
@@ -221,6 +249,7 @@ static class Hide {
       }
     }
     // Without the program nobody would put this window away any more.
+    if (leaving != IntPtr.Zero) Away(leaving);
     if (shown != IntPtr.Zero) Away(shown);
     GC.KeepAlive(seen);
     GC.KeepAlive(only);
