@@ -132,13 +132,6 @@ export class Store {
     return entries
   }
 
-  /** All that is still written down, further back than the list that is shown. */
-  history(): LogEntry[] {
-    const file = this.file('aktivitas.jsonl')
-    if (!existsSync(file)) return []
-    return readFileSync(file, 'utf8').split('\n').flatMap((line) => { try { return line ? [JSON.parse(line) as LogEntry] : [] } catch { return [] } })
-  }
-
   note(entry: Omit<LogEntry, 'at'>) {
     const full = { at: Date.now(), ...entry }
     this.log = [...this.log.slice(-(KEPT - 1)), full]

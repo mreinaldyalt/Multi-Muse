@@ -93,7 +93,6 @@ Lalu pilih, per asisten, akun mana yang balasannya boleh ia baca. Sisanya dikerj
 - Asisten membukanya saat Anda minta, misalnya "cek balasan akun3 soal jadwal". Untuk terus mengawasi, minta "pantau akun3 soal jadwal"; ia dibangunkan hanya kalau ada yang cocok.
 - Paling banyak 5 akun, karena tiap akun membuka satu halaman di latar. Komputer harus tetap menyala.
 - Kunci dibuat di komputer Anda, berbeda untuk tiap asisten, dan tersimpan terkunci di `data/`. Kunci tidak ada di unduhan program ini.
-- Akun yang dipakai menambang kripto tidak bisa disambungkan.
 - **Putuskan** hanya berlaku di program ini. Kotaknya bisa dihapus di dashboard Cloudflare, bernama `multi-muse-kotak`.
 
 ## Kuota

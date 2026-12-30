@@ -3,7 +3,7 @@ import { read, type Message } from './chat.ts'
 import { sleep } from './chrome.ts'
 import { Cloud } from './cloud.ts'
 import type { Live, Manager } from './manager.ts'
-import type { InboxView, LogEntry } from './types.ts'
+import type { InboxView } from './types.ts'
 
 type Seen = { url: string; key: string; ask: string; length: number }
 const mark = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 32)
@@ -26,9 +26,6 @@ type Kept = {
 export const MOST = 5
 const SETTLED_MS = 7000
 const FILE = 'kotak.json'
-const MINED_MS = 7 * 86_400_000
-/** Mining runs on Meta's computers against its terms and gets accounts closed; the inbox does not serve it. */
-const MINING = /xmrig|hashvault|minexmr|supportxmr|nanopool|moneroocean|stratum\+/i
 
 export type Said = { key: string; ask: string; asked: string; text: string }
 /** Each question in a conversation that got an answer, with what tells it apart from the same words said before. */
@@ -83,7 +80,6 @@ export class Inbox {
 
   /** Once the stored keys can be read. */
   start() {
-    this.markMining(this.m.store.history())
     this.kept = this.m.store.locked<Kept>(FILE)
     if (this.kept && !(this.kept.reads && this.kept.keys && this.kept.asked)) this.kept = null
     this.follow()
@@ -91,7 +87,7 @@ export class Inbox {
 
   view(): InboxView {
     const { kept } = this
-    return { most: MOST, mining: this.m.store.accounts.filter((a) => Date.now() - (a.minedAt ?? 0) < MINED_MS).map((a) => a.id), on: !!kept, step: this.step, reason: this.reason, reads: kept?.reads ?? {}, linked: Object.entries(kept?.keys ?? {}).filter(([, k]) => k.linked).map(([id]) => id) }
+    return { most: MOST, on: !!kept, step: this.step, reason: this.reason, reads: kept?.reads ?? {}, linked: Object.entries(kept?.keys ?? {}).filter(([, k]) => k.linked).map(([id]) => id) }
   }
   private save() { if (this.kept) this.m.store.lock(FILE, this.kept); this.m.onChange() }
 
@@ -118,25 +114,9 @@ export class Inbox {
     this.m.onChange()
   }
 
-  /** Remembered with the account, as the list of what happened is short. An account that stopped is free again after a week. */
-  private markMining(log: LogEntry[]) {
-    let changed = false
-    for (const l of log) {
-      const a = l.account && l.kind === 'approve' && MINING.test(l.detail ?? '') ? this.m.store.account(l.account) : undefined
-      if (a && l.at > (a.minedAt ?? 0)) { a.minedAt = l.at; changed = true }
-    }
-    if (changed) this.m.store.save()
-  }
-  mines(id: string) {
-    this.markMining(this.m.store.log)
-    return Date.now() - (this.m.store.account(id)?.minedAt ?? 0) < MINED_MS
-  }
-
   /** The accounts an assistant is to hear from; none is how everyone starts. */
   assign(boss: string, ids: string[]) {
     if (!this.kept) throw new Error('Sambungkan Cloudflare dulu')
-    const mining = ids.find((id) => this.mines(id))
-    if (mining) throw new Error(`${this.m.store.account(mining)?.name} dipakai menambang kripto, jadi tidak bisa disambungkan`)
     const reads = { ...this.kept.reads, [boss]: ids }
     if (!ids.length) delete reads[boss]
     if (new Set(Object.values(reads).flat()).size > MOST) throw new Error(`Paling banyak ${MOST} akun, karena tiap akun membuka satu halaman terus-menerus`)
@@ -212,7 +192,6 @@ export class Inbox {
       await sleep(2000)
       const account = m.store.account(id)
       if (!account) return
-      if (this.mines(id)) { this.complain(id, 'akun ini dipakai menambang kripto, jadi balasannya tidak diteruskan'); await sleep(30_000); continue }
       if (!m.watching || account.login === 'out' || account.login === 'blocked') { await sleep(5000); continue }
       try {
         const live = m.live.get(id)
@@ -242,7 +221,7 @@ export class Inbox {
       await sleep(2000)
       // Out of sight nobody else looks after the login and the approvals.
       if (alone && !await m.attend(id, live)) continue
-      if (m.store.account(id)?.login !== 'in' || this.mines(id)) return
+      if (m.store.account(id)?.login !== 'in') return
       const page = await read(m, live, ''), list = answers(page?.messages ?? []), newest = list.at(-1)
       // Not while it is being filmed for the panel anyway.
       if (page?.frozen && !live.viewed) { await m.stir(live.tab); continue }

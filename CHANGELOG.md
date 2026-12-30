@@ -1,9 +1,12 @@
 # Perubahan
 
+## 1.3.2
+
+- Sinkronisasi: tidak ada lagi penandaan akun. Aplikasi tidak memeriksa catatan aktivitas untuk itu, dan semua akun bisa dipilih.
+
 ## 1.3.1
 
 - Sinkronisasi: pilih akun dengan pencarian langsung, pilih semua, dan lepas semua. Kalau sedang mencari, keduanya hanya berlaku untuk nama yang muncul.
-- Akun yang dipakai menambang kripto ditandai di daftar dan tetap dikenali walau catatan aktivitasnya sudah tergeser. Bisa dipilih lagi seminggu setelah berhenti.
 
 ## 1.3.0
 
