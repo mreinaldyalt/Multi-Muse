@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ask, say, type AccountView, type Snapshot } from './panel.svelte.ts'
+  import { ask, type AccountView, type Snapshot } from './panel.svelte.ts'
   import { addAll, find } from './pick.ts'
 
   let { boss, accounts, box, onclose }: { boss: { id: string; name: string }; accounts: AccountView[]; box: Snapshot['inbox']; onclose: () => void } = $props()
@@ -8,25 +8,9 @@
   let picked = $state([...(box.reads[boss.id] ?? [])])
   let typed = $state(''), saving = $state(false)
   const shown = $derived(find(accounts, typed))
-  const elsewhere = $derived(Object.entries(box.reads).flatMap(([id, ids]) => (id === boss.id ? [] : ids)))
-  const used = $derived(new Set([...elsewhere, ...picked]).size)
-
-  function all() {
-    const r = addAll(picked, shown, elsewhere, box.most)
-    picked = r.picked
-    if (r.left) say(`Paling banyak ${box.most} akun. ${r.left} akun tidak ikut dipilih`, true)
-  }
+  const all = () => { picked = addAll(picked, shown) }
   const none = () => { picked = picked.filter((id) => !shown.some((a) => a.id === id)) }
-  function toggle(a: AccountView, box: HTMLInputElement) {
-    if (box.checked) one(a)
-    else picked = picked.filter((id) => id !== a.id)
-    box.checked = picked.includes(a.id)
-  }
-  function one(a: AccountView) {
-    const r = addAll(picked, [a], elsewhere, box.most)
-    picked = r.picked
-    if (r.left) say(`Paling banyak ${box.most} akun. Lepas salah satu dulu`, true)
-  }
+  const toggle = (id: string, on: boolean) => { picked = on ? [...picked, id] : picked.filter((x) => x !== id) }
   async function keep() {
     saving = true
     if (await ask('inbox/assign', { id: boss.id, ids: picked })) onclose()
@@ -38,10 +22,10 @@
   <!-- svelte-ignore a11y_autofocus -->
   <input type="search" autofocus aria-label="Cari akun" placeholder="Cari nama akun" bind:value={typed} onkeydown={(e) => { if (e.key === 'Escape') onclose() }} />
   <div class="bar"><button disabled={shown.every((a) => picked.includes(a.id))} onclick={all}>Pilih semua{typed.trim() ? ' yang muncul' : ''}</button><button disabled={!shown.some((a) => picked.includes(a.id))} onclick={none}>Lepas semua{typed.trim() ? ' yang muncul' : ''}</button>
-    <span role="status">{shown.length} akun muncul, terpakai {used} dari {box.most}</span></div>
+    <span role="status">{shown.length} akun muncul, {picked.length} dipilih</span></div>
   <ul>
     {#each shown as a (a.id)}
-      <li><label><input type="checkbox" checked={picked.includes(a.id)} onchange={(e) => toggle(a, e.currentTarget)} /><i style:background={a.color}></i>{a.name}</label></li>
+      <li><label><input type="checkbox" checked={picked.includes(a.id)} onchange={(e) => toggle(a.id, e.currentTarget.checked)} /><i style:background={a.color}></i>{a.name}</label></li>
     {:else}<li class="soft">Tidak ada akun yang cocok.</li>{/each}
   </ul>
   <div class="bar"><button class="main" disabled={saving} onclick={keep}>Simpan</button><button onclick={onclose}>Batal</button></div>

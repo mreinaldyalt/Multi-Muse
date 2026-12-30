@@ -20,10 +20,14 @@ type Kept = {
   keys: Record<string, { key: string; linked: boolean }>
   seen: Record<string, Seen>
   /** What each assistant has asked an account, as fingerprints: answers to that are the ones it may be waiting for. */
-  asked: Record<string, { by: string; ask: string }[]>
+  asked: Record<string, Asked[]>
 }
-/** Each of these keeps a page loaded. */
-export const MOST = 5
+type Asked = { by: string; ask: string; at?: number; got?: boolean }
+/** What one stay at a page has shown so far. */
+type Eye = { from: number; last: string; stable: number; quiet: number; worked: boolean; ready: boolean }
+/** So long an account that was asked something is looked at before the others. */
+const HURRY_MS = 10 * 60_000
+const ASKED_MS = 86_400_000
 const SETTLED_MS = 7000
 const FILE = 'kotak.json'
 
@@ -70,24 +74,28 @@ export class Inbox {
   private reason = ''
   private said = new Map<string, string>()
   private following = new Set<string>()
+  private readAt = new Map<string, number>()
   /** Whether the inbox knows the present keys. */
   private synced = false
 
   constructor(m: Manager) {
     this.m = m
     this.cloud = new Cloud(m.store.dir)
+    m.reader = { wants: (id) => this.readers(id).length > 0, hurry: (id) => this.hurry(id), open: (id, live) => this.reading(id, live) }
   }
 
   /** Once the stored keys can be read. */
   start() {
     this.kept = this.m.store.locked<Kept>(FILE)
     if (this.kept && !(this.kept.reads && this.kept.keys && this.kept.asked)) this.kept = null
-    this.follow()
+    setInterval(() => this.follow(), 2000).unref()
   }
 
   view(): InboxView {
     const { kept } = this
-    return { most: MOST, on: !!kept, step: this.step, reason: this.reason, reads: kept?.reads ?? {}, linked: Object.entries(kept?.keys ?? {}).filter(([, k]) => k.linked).map(([id]) => id) }
+    // Until an account was seen once, what is new in it cannot be told from what is old.
+    const fresh = [...new Set(Object.values(kept?.reads ?? {}).flat())].filter((id) => !kept?.seen[id] && !/out|blocked/.test(this.m.store.account(id)?.login ?? 'out'))
+    return { fresh, on: !!kept, step: this.step, reason: this.reason, reads: kept?.reads ?? {}, linked: Object.entries(kept?.keys ?? {}).filter(([, k]) => k.linked).map(([id]) => id) }
   }
   private save() { if (this.kept) this.m.store.lock(FILE, this.kept); this.m.onChange() }
 
@@ -102,7 +110,6 @@ export class Inbox {
       this.kept = { url, push, reads: old?.reads ?? {}, seen: old?.seen ?? {}, asked: old?.asked ?? {}, keys: old?.url === url ? old.keys : {} }
       this.synced = false
       this.save()
-      this.follow()
     } catch (e) { this.reason = (e as Error).message } finally { this.step = ''; this.m.onChange() }
     if (this.kept) for (const boss of Object.keys(this.kept.reads)) this.onAssign(boss)
   }
@@ -119,10 +126,8 @@ export class Inbox {
     if (!this.kept) throw new Error('Sambungkan Cloudflare dulu')
     const reads = { ...this.kept.reads, [boss]: ids }
     if (!ids.length) delete reads[boss]
-    if (new Set(Object.values(reads).flat()).size > MOST) throw new Error(`Paling banyak ${MOST} akun, karena tiap akun membuka satu halaman terus-menerus`)
     this.kept.reads = reads
     this.save()
-    this.follow()
     if (ids.length) this.onAssign(boss)
   }
 
@@ -172,36 +177,56 @@ export class Inbox {
   asks(boss: string, ids: string[], text: string) {
     const { kept } = this, its = ids.filter((id) => kept?.reads[boss]?.includes(id))
     if (!kept || !its.length) return
-    for (const id of its) kept.asked[id] = [...(kept.asked[id] ?? []), { by: boss, ask: askMark(text) }].slice(-30)
+    for (const id of its) kept.asked[id] = [...(kept.asked[id] ?? []), { by: boss, ask: askMark(text), at: Date.now() }].slice(-30)
     this.save()
   }
 
   private readers(id: string) { return Object.entries(this.kept?.reads ?? {}).filter(([, ids]) => ids.includes(id)).map(([boss]) => boss) }
 
+  /** Never looked at, or something was said to it and its answer may be there by now. */
+  private hurry(id: string) {
+    const used = this.m.usedAt.get(id) ?? 0
+    return !this.kept?.seen[id] || this.owed(id, HURRY_MS).length > 0 || (used > (this.readAt.get(id) ?? 0) && Date.now() - used < HURRY_MS)
+  }
+
+  /** What was asked of an account lately and has no answer in the inbox yet. */
+  private owed(id: string, ms: number) { return (this.kept?.asked[id] ?? []).filter((a) => !a.got && Date.now() - (a.at ?? 0) < ms) }
+
+  /**
+   * Accounts that are open are read along with, which costs nothing. The others are read when their turn comes to be looked at
+   * (Manager.visit), so that however many are chosen, only a few pages are ever loaded.
+   */
   private follow() {
+    const { m } = this
+    if (!m.watching) return
     for (const id of new Set(Object.values(this.kept?.reads ?? {}).flat())) {
-      if (this.following.has(id)) continue
+      const live = m.live.get(id)
+      if (live?.phase !== 'awake' || this.following.has(id) || m.store.account(id)?.login !== 'in') continue
       this.following.add(id)
-      void this.keep(id).finally(() => this.following.delete(id))
+      void this.watch(id, live).finally(() => this.following.delete(id))
     }
   }
 
-  private async keep(id: string) {
-    const { m } = this, wanted = () => this.readers(id).length > 0
-    while (wanted()) {
+  private async watch(id: string, live: Live) {
+    const { m } = this, look = this.reading(id, live)
+    while (m.watching && this.readers(id).length && m.live.get(id) === live && live.phase === 'awake' && m.store.account(id)?.login === 'in' && m.chrome.targets.has(live.tab)) {
+      await look()
       await sleep(2000)
-      const account = m.store.account(id)
-      if (!account) return
-      if (!m.watching || account.login === 'out' || account.login === 'blocked') { await sleep(5000); continue }
+    }
+  }
+
+  /** For one stay at a page: each call takes what came, and tells whether more is on its way. */
+  private reading(id: string, live: Live): () => Promise<boolean> {
+    const now = Date.now(), eye: Eye = { from: now, last: '', stable: now, quiet: now, worked: false, ready: false }
+    return async () => {
       try {
-        const live = m.live.get(id)
-        // An open account is only read along with: held, its own approvals would wait.
-        if (live?.phase === 'awake') await this.watch(id, live, () => !wanted() || m.live.get(id) !== live || live.phase !== 'awake', false)
-        else if (!live) await m.borrow(id, (its) => this.watch(id, its, () => !wanted() || its.leave || !m.watching, true))
+        const more = await this.glance(id, live, eye)
         this.said.delete(id)
+        if (!more) this.readAt.set(id, Date.now())
+        return more
       } catch (e) {
         this.complain(id, (e as Error).message)
-        await sleep(20_000)
+        return false
       }
     }
   }
@@ -214,37 +239,54 @@ export class Inbox {
     this.m.onChange()
   }
 
-  private async watch(id: string, live: Live, stop: () => boolean, alone: boolean) {
-    const { m } = this
-    let last = '', quiet = Date.now(), worked = false
-    while (!stop() && m.chrome.targets.has(live.tab)) {
-      await sleep(2000)
-      // Out of sight nobody else looks after the login and the approvals.
-      if (alone && !await m.attend(id, live)) continue
-      if (m.store.account(id)?.login !== 'in') return
-      const page = await read(m, live, ''), list = answers(page?.messages ?? []), newest = list.at(-1)
-      // Not while it is being filmed for the panel anyway.
-      if (page?.frozen && !live.viewed) { await m.stir(live.tab); continue }
-      if (live.busy || live.waiting) worked = true
-      if (!page || !newest || !this.kept) { last = ''; continue }
-      if (live.busy || live.waiting || newest.key !== last) { last = newest.key; quiet = Date.now() }
-      // Once something else was asked an answer is over; the one at the end may still go on.
-      const over = page.messages.findLast((x) => x.role === 'muse' || x.role === 'user')?.role === 'user' || Date.now() - quiet >= SETTLED_MS
-      const whole = over ? list : list.slice(0, -1), end = whole.at(-1), seen = this.kept.seen[id]
-      if (!end || seen?.key === end.key) { if (over) worked = false; continue }
-      // Another conversation that was opened, or the first look ever: what stands there is not new.
-      const fresh = !seen ? [] : since(whole, seen) ?? (over && (worked || seen.url === page.url) ? [end] : over ? [] : null)
-      if (!fresh || (!seen && !over)) continue
-      for (const said of fresh) {
-        const to = this.readers(id), mine = to.filter((boss) => this.kept?.asked[id]?.some((a) => a.by === boss && a.ask === said.ask))
-        if (!to.length) continue
-        await this.sync()
-        await this.post('/in', { id: `${id}:${said.key}`, account: m.store.account(id)?.name, asked: said.asked, text: said.text, at: Date.now(), to, mine })
-      }
-      if (over) worked = false
-      if (!this.kept) return
-      this.kept.seen[id] = { url: page.url, key: end.key, ask: end.ask, length: end.text.length }
-      this.save()
+  private async glance(id: string, live: Live, eye: Eye): Promise<boolean> {
+    const { m } = this, now = Date.now()
+    const page = await read(m, live, ''), list = answers(page?.messages ?? []), newest = list.at(-1)
+    // Not while it is being filmed for the panel anyway.
+    if (page?.frozen && !live.viewed) { await m.stir(live.tab); return now - eye.from < 60_000 }
+    if (live.busy || live.waiting) eye.worked = true
+    if (!page || !newest || !this.kept) {
+      eye.last = ''
+      if (!page || !this.kept || now - eye.from < 15_000) return !!page && now - eye.from < 20_000
+      // Nothing was ever said here, so whatever comes is new.
+      if (!page.messages.length && !this.kept.seen[id]) { this.kept.seen[id] = { url: page.url, key: '', ask: '', length: 0 }; this.save() }
+      return false
     }
+    if (newest.key !== eye.last) { eye.last = newest.key; eye.stable = eye.quiet = now }
+    if (live.busy || live.waiting) eye.quiet = now
+    // A page that was just loaded fills up bit by bit, and half of it would look like another conversation.
+    if (!eye.ready && now - eye.stable < SETTLED_MS) return true
+    eye.ready = true
+    const end = page.messages.findLast((x) => x.role === 'muse' || x.role === 'user'), open = end?.role === 'user' ? askMark(end.text) : ''
+    // Once something else was asked an answer is over; the one at the end may still go on.
+    const over = !!open || now - eye.quiet >= SETTLED_MS
+    // Not waited for much longer than an answer takes to begin.
+    const more = open ? now - eye.from < 60_000 : !over
+    const whole = over ? list : list.slice(0, -1), last = whole.at(-1), seen = this.kept.seen[id]
+    if (!last || seen?.key === last.key) { if (over) eye.worked = false; return more }
+    if (!seen && !over) return true
+    // An empty chat that turns out long had only not finished loading.
+    let fresh = !seen ? null : seen.key ? since(whole, seen) : whole.length <= 3 ? whole : null
+    if (!fresh) {
+      // Another conversation that was opened, or the first look ever: only what an assistant asked is known to be new.
+      const owed = this.owed(id, ASKED_MS)
+      fresh = whole.filter((x, i) => x.ask !== open && owed.some((a) => a.ask === x.ask) && i === whole.findLastIndex((y) => y.ask === x.ask))
+      if (!fresh.length) {
+        if (!over) return true
+        if (seen && (eye.worked || seen.url === page.url)) fresh = [last]
+      }
+    }
+    for (const said of fresh) {
+      const to = this.readers(id), its = (this.kept?.asked[id] ?? []).filter((a) => a.ask === said.ask)
+      if (!to.length) continue
+      await this.sync()
+      await this.post('/in', { id: `${id}:${said.key}`, account: m.store.account(id)?.name, asked: said.asked, text: said.text, at: Date.now(), to, mine: to.filter((boss) => its.some((a) => a.by === boss)) })
+      for (const a of its) a.got = true
+    }
+    if (over) eye.worked = false
+    if (!this.kept) return false
+    this.kept.seen[id] = { url: page.url, key: last.key, ask: last.ask, length: last.text.length }
+    this.save()
+    return more
   }
 }

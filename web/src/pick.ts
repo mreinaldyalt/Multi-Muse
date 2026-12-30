@@ -8,15 +8,5 @@ export function find<T extends Named>(accounts: T[], typed: string): T[] {
   return want.length < 2 ? starts : [...starts, ...accounts.filter((a) => !starts.includes(a) && a.name.toLowerCase().includes(want))]
 }
 
-/** Adds the accounts shown, as many as there is room for; `elsewhere` are the ones another assistant reads, which cost no room. */
-export function addAll(picked: string[], shown: Named[], elsewhere: string[], most: number): { picked: string[]; left: number } {
-  const next = [...picked], used = new Set([...elsewhere, ...picked])
-  let left = 0
-  for (const { id } of shown) {
-    if (next.includes(id)) continue
-    if (!used.has(id) && used.size >= most) { left++; continue }
-    used.add(id)
-    next.push(id)
-  }
-  return { picked: next, left }
-}
+/** Those picked and all that show, each once. */
+export const addAll = (picked: string[], shown: Named[]): string[] => [...new Set([...picked, ...shown.map((a) => a.id)])]

@@ -1,5 +1,12 @@
 # Perubahan
 
+## 1.4.0
+
+- Sinkronisasi: akun yang dibaca asisten tidak lagi dibatasi 5. Semua akun boleh dipilih.
+- Lebih ringan: tidak ada lagi halaman yang terus terbuka untuk tiap akun. Akun ditengok bergiliran di latar, bersama giliran auto approve, dan jumlah yang terbuka sekaligus mengikuti RAM yang kosong.
+- Akun yang baru disuruh asisten didahulukan sampai jawabannya masuk. Balasan lain masuk saat akunnya kena giliran.
+- Video hiasan di halaman Muse tidak diputar lagi di latar, sehingga prosesor dan kartu grafis jauh lebih ringan.
+
 ## 1.3.2
 
 - Sinkronisasi: tidak ada lagi penandaan akun. Aplikasi tidak memeriksa catatan aktivitas untuk itu, dan semua akun bisa dipilih.

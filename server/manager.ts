@@ -18,7 +18,7 @@ const TICK_MS = 3000
 const COLORS = ['#2f6fde', '#c2410c', '#0f8a6a', '#a21caf', '#b7791f', '#475569', '#be123c', '#4d7c0f', '#0e7490']
 
 const script = (name: string) => readFileSync(new URL(`./page/${name}.js`, import.meta.url), 'utf8').replace(/^(\s*\/\/[^\n]*\n)+/, '').trim()
-export const SCRIPTS = { approve: script('approve'), broadcast: script('broadcast'), chat: script('chat'), usage: script('usage_nav'), probe: script('probe'), popup: script('popup'), video: script('video'), film: script('film'), quiet: script('quiet'), look: script('look'), link: script('link') }
+export const SCRIPTS = { approve: script('approve'), broadcast: script('broadcast'), chat: script('chat'), usage: script('usage_nav'), probe: script('probe'), still: script('still'), popup: script('popup'), video: script('video'), film: script('film'), quiet: script('quiet'), look: script('look'), link: script('link') }
 const fingerprint = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 16)
 
 export type Probe = { state: 'composer' | 'login' | 'blocked' | 'unknown'; draft: boolean; busy: boolean; url: string; lost?: 'text' | 'files' }
@@ -82,6 +82,8 @@ export class Manager {
   private guarding: Promise<void> | null = null
   private guardIdle = 0
   private opening = new Set<string>()
+  /** Reads the answers of some accounts while they are looked at anyway. `hurry`: an answer is being waited for. */
+  reader: { wants: (id: string) => boolean; hurry: (id: string) => boolean; open: (id: string, live: Live) => () => Promise<boolean> } | null = null
   /** A page of an account opened another one. */
   onPopup: (id: string, tab: string) => void = () => {}
   /** The last message of an account that is open did not reach Muse. */
@@ -765,6 +767,7 @@ export class Manager {
     try {
       this.ghosts.set(account.id, live)
       this.onChange()
+      await this.chrome.page(live.tab, 'Page.addScriptToEvaluateOnNewDocument', { source: `${SCRIPTS.still}()` }).catch(() => {})
       await this.load(account, live)
       return await work(live, account)
     } finally {
@@ -931,7 +934,7 @@ export class Manager {
       if (!this.looking) {
         const resting = [...this.live].filter(([id, l]) => {
           const a = this.store.account(id)
-          return l.phase === 'resting' && !l.held && a?.autoApprove && a.login !== 'out' && a.login !== 'blocked'
+          return l.phase === 'resting' && !l.held && a && (a.autoApprove || this.reader?.wants(id)) && a.login !== 'out' && a.login !== 'blocked'
         }).map(([id, l]) => ({ id, restedAt: l.restedAt }))
         const next = nextToLook(resting, this.store.settings.pace, Date.now())
         if (next) {
@@ -960,11 +963,11 @@ export class Manager {
     if (tab && this.guardIdle > 10) void this.chrome.send('Target.closeTarget', { targetId: tab }).catch(() => {})
   }
 
-  private watched() { return this.store.accounts.filter((a) => a.autoApprove && a.login !== 'out' && a.login !== 'blocked' && !this.live.has(a.id) && !this.minis.has(a.id)) }
+  private watched() { return this.store.accounts.filter((a) => (a.autoApprove || this.reader?.wants(a.id)) && a.login !== 'out' && a.login !== 'blocked' && !this.live.has(a.id) && !this.minis.has(a.id)) }
 
   watchInfo() {
-    const count = this.watched().length
-    const round = (count * this.lookSeconds) / this.room() / 60
+    const all = this.watched(), count = all.filter((a) => a.autoApprove).length
+    const round = (all.length * this.lookSeconds) / this.room() / 60
     return { on: this.watching, count, minutes: Math.max(1, Math.round(round + RESTS[this.store.settings.pace] / 60_000)) }
   }
 
@@ -984,7 +987,11 @@ export class Manager {
     while (this.lookers < most) {
       // Where something was going on a moment ago, the next question is more likely.
       const due = this.watched().filter((a) => !this.ghosts.has(a.id) && !this.arrivals.has(a.id) && !this.measuring.has(a.id) && !this.looks.get(a.id)?.failed)
-        .map((a) => ({ id: a.id, restedAt: (this.looks.get(a.id)?.at ?? 0) - (this.looks.get(a.id)?.hot ? 300_000 : 0) }))
+        .map((a) => {
+          const { at = 0, hot = false } = this.looks.get(a.id) ?? {}, hurry = !!this.reader?.hurry(a.id) && Date.now() - at > 15_000
+          // Those that are read come sooner, but the ones that only wait for an approval are not kept waiting for ever.
+          return { id: a.id, restedAt: at - (hot || hurry ? 300_000 : 0), ahead: hurry ? 600_000 : this.reader?.wants(a.id) ? 180_000 : 0 }
+        })
       const id = nextToLook(due, this.store.settings.pace, Date.now())
       if (!id) return
       this.lookers++
@@ -1001,12 +1008,14 @@ export class Manager {
     }
   }
 
-  /** One look at an account without a window: approve what waits, stay while its Muse is at work. */
+  /** One look at an account without a window: approve what waits, read what came, stay while its Muse is at work. */
   private visit(id: string): Promise<boolean> {
     return this.borrow(id, async (live, account) => {
       const from = Date.now()
+      const read = this.reader?.wants(id) ? this.reader.open(id, live) : null
       let chatAt = 0, hot = false
-      while (!live.leave && account.autoApprove) {
+      while (!live.leave && (account.autoApprove || read)) {
+        let more = false
         await sleep(2500)
         const probe = await this.chrome.run<Probe>(live.tab, SCRIPTS.probe).catch(() => null)
         const now = Date.now()
@@ -1020,9 +1029,10 @@ export class Manager {
           live.waiting = await live.approver.scan(this.approvals(id, account, live))
           hot ||= live.busy || live.waiting || this.store.log.at(-1) !== cards
           if (changed) this.onChange()
+          if (read && probe.state === 'composer') more = await read()
         }
         if (now - from > STAY_MS) break
-        if (!live.busy && !live.waiting && (chatAt ? now - chatAt > SETTLE_MS : now - from > LOOK_MS)) break
+        if (!live.busy && !live.waiting && !more && (chatAt ? now - chatAt > SETTLE_MS : now - from > LOOK_MS)) break
       }
       return hot
     })

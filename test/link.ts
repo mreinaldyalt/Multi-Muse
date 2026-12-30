@@ -57,12 +57,13 @@ const until = async (what: string, look: () => any, limit = 40) => {
 }
 const chrome = new Chrome(join(data, 'chrome'));
 (chrome as any).hideWindows = async () => {}
+const CROWD = Array.from({ length: 9 }, (_, i) => `Ramai${i + 1}`)
 let failed = false
 try {
   await until('program menyala', () => fetch(HOME + '/api/ping').then(() => true))
   await call('settings', { quotaEvery: 0 })
   const ids: string[] = []
-  for (const name of ['Bos', 'Satu', 'Dua']) {
+  for (const name of ['Bos', 'Satu', 'Dua', ...CROWD]) {
     const { id } = await call('account/add', { name })
     writeFileSync(join(data, 'import', id + '.json'), JSON.stringify([{ domain: '127.0.0.1', name: 'session_token', value: name, path: '/', secure: false, httpOnly: true, hostOnly: true }]))
     ids.push(id)
@@ -98,8 +99,7 @@ try {
   const say = (text: string) => chrome.page(tab, 'Runtime.evaluate', { expression: `document.querySelector('textarea').value=${JSON.stringify(text)};document.forms[0].requestSubmit()` })
   const inbox = () => got.filter((g) => g.path === '/in').map((g) => g.body)
   // The first look at an account only learns what is there.
-  await until('akun diikuti', async () => { const s = await state(); return s.accounts.find((a: any) => a.id === ids[1]).login === 'in' }, 60)
-  await sleep(12_000)
+  await until('akun diikuti', async () => { const s = await state(); return s.inbox.fresh.length === 0 && s.inbox.reads[ids[0]] }, 60)
   assert.equal(inbox().length, 0, 'yang lama tidak dikirim')
   await call('broadcast/start', { ids: [ids[1]], text: 'dari pengguna ujar: bukan untuk asisten' })
   await until('pesan pengguna terkirim', () => sent.some((s) => s.who === 'Satu' && s.text.includes('dari pengguna')), 60)
@@ -127,6 +127,25 @@ try {
   assert.equal(inbox().length, 5)
   assert.ok(!sent.some((s) => s.who === 'Bos' && s.text.includes('ini balasannya') && s.text.startsWith('Dari Multi Muse')), 'tidak ada pesan ke chat asisten')
   console.log('ok  tidak ada pesan balasan di chat asisten')
+  // More accounts than are ever loaded at once: all are asked, all answers come, and what comes without being asked for too.
+  await call('settings', { pace: 'fast' })
+  await call('inbox/assign', { id: ids[0], ids: ids.slice(1) })
+  await until('9 akun baru ditengok pertama kali', async () => (await state()).inbox.fresh.length === 0, 150)
+  let most = 0
+  const count = setInterval(() => void state().then((s) => { most = Math.max(most, s.accounts.filter((a: any) => a.hidden).length) }).catch(() => {}), 700)
+  await say('ujar: MM> broadcast ' + CROWD.join(', ') + ' | ujar: hadir semua')
+  const present = () => inbox().filter((b) => b.text === 'hadir semua')
+  await until('balasan dari 9 akun masuk bergiliran', () => present().length >= CROWD.length, 200)
+  assert.deepEqual(present().map((b) => b.account).sort(), [...CROWD].sort(), 'tiap akun sekali')
+  assert.ok(present().every((b) => b.mine[0] === ids[0]))
+  sent.push({ who: 'Ramai7', text: 'ujar: dari ponsel' })
+  const phone = await until('balasan yang tidak diminta asisten', () => inbox().find((b) => b.text === 'dari ponsel'), 200)
+  assert.equal(phone.account, 'Ramai7'); assert.deepEqual(phone.mine, [])
+  await sleep(15_000)
+  assert.equal(inbox().length, 5 + CROWD.length + 1, 'tidak ada yang dobel atau balasan lama')
+  clearInterval(count)
+  assert.ok(most <= 4, `paling banyak ${most} halaman sekaligus`)
+  console.log(`ok  paling banyak ${most} halaman sekaligus untuk ${CROWD.length + 2} akun`)
   await call('quit').catch(() => {})
   await Promise.race([new Promise((r) => again.once('exit', r)), sleep(10_000)])
 } catch (e) { failed = true; console.error(e) }

@@ -91,7 +91,7 @@ Lalu pilih, per asisten, akun mana yang balasannya boleh ia baca. Sisanya dikerj
 - Balasan ditaruh di kotak di akun Cloudflare Anda sendiri, dan asisten mengambilnya lewat konektor. Yang lebih lama dari 7 hari dihapus saat ada balasan baru.
 - Semua balasan dari akun yang dipilih tersimpan di kotak, termasuk dari obrolan Anda langsung dengan akun itu. Menyimpannya tidak memakai kuota.
 - Asisten membukanya saat Anda minta, misalnya "cek balasan akun3 soal jadwal". Untuk terus mengawasi, minta "pantau akun3 soal jadwal"; ia dibangunkan hanya kalau ada yang cocok.
-- Paling banyak 5 akun, karena tiap akun membuka satu halaman di latar. Komputer harus tetap menyala.
+- Jumlah akun tidak dibatasi. Akun ditengok bergiliran di latar bersama giliran auto approve, hanya beberapa sekaligus sesuai RAM yang kosong. Akun yang baru disuruh asisten didahulukan, dan akun yang sedang terbuka dibaca langsung. Komputer harus tetap menyala.
 - Kunci dibuat di komputer Anda, berbeda untuk tiap asisten, dan tersimpan terkunci di `data/`. Kunci tidak ada di unduhan program ini.
 - **Putuskan** hanya berlaku di program ini. Kotaknya bisa dihapus di dashboard Cloudflare, bernama `multi-muse-kotak`.
 

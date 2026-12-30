@@ -9,7 +9,9 @@
   const chosen = (boss: string) => box.reads[boss] ?? []
   const inReach = (team: string) => data.accounts.filter((a) => !data.assistants.some((s) => s.account === a.id) && (!team || a.teams?.includes(team)))
   const hear = (id: string, ids: string[]) => ask('inbox/assign', { id, ids })
+  const fresh = (boss: string) => chosen(boss).filter((id) => box.fresh.includes(id)).length
   const says = (s: Snapshot['assistants'][number]) => !chosen(s.account).length ? 'Belum bisa membaca akun mana pun'
+    : box.linked.includes(s.account) && fresh(s.account) ? `Menyiapkan ${fresh(s.account)} akun baru. Balasannya mulai dicatat setelah selesai`
     : box.linked.includes(s.account) ? 'Tersambung. Tinggal suruh lewat chatnya, misalnya "cek balasan ' + nameOf(chosen(s.account)[0]) + '"'
     : s.open ? 'Sedang disambungkan. Jangan klik apa pun di chatnya dulu' : 'Tinggal satu langkah: buka chatnya, sisanya otomatis'
   let leaving = $state(false), picking = $state('')
@@ -42,7 +44,7 @@
     {:else}<p class="soft">Belum ada asisten. Tambahkan dulu di halaman <a href="#extension">Asisten</a>.</p>{/each}
   {/if}
 
-  <p class="soft note">Paling banyak {box.most} akun untuk semua asisten, karena tiap akun membuka satu halaman di latar. Yang tersimpan hanya balasan setelah akunnya ditambahkan. Yang lebih lama dari 7 hari dihapus saat ada balasan baru. Kuncinya dibuat dan diisi otomatis, berbeda untuk tiap asisten. Komputer ini harus tetap menyala.</p>
+  <p class="soft note">Jumlah akun tidak dibatasi. Akun ditengok bergiliran di latar, hanya beberapa sekaligus sesuai RAM yang kosong, jadi makin banyak akun makin lama gilirannya. Yang baru disuruh asisten didahulukan. Yang tersimpan hanya balasan setelah akunnya ditambahkan. Yang lebih lama dari 7 hari dihapus saat ada balasan baru. Kuncinya dibuat dan diisi otomatis, berbeda untuk tiap asisten. Komputer ini harus tetap menyala.</p>
 </section>
 
 <style>

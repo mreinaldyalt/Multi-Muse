@@ -82,6 +82,9 @@ test('the longest-resting account is looked at first, and only when due', () => 
   assert.equal(nextToLook(resting, 'balanced', 50_000), null)
   assert.equal(nextToLook(resting, 'balanced', 92_000), 'b')
   assert.equal(nextToLook(resting, 'light', 92_000), null)
+  // One that is ahead goes first, but not before its own rest is over.
+  assert.equal(nextToLook([{ id: 'x', restedAt: 0 }, { id: 'y', restedAt: 5000, ahead: 60_000 }], 'balanced', 200_000), 'y')
+  assert.equal(nextToLook([{ id: 'x', restedAt: 0 }, { id: 'y', restedAt: 150_000, ahead: 600_000 }], 'balanced', 200_000), 'x')
 })
 
 test('reads the usage page', () => {
@@ -250,7 +253,5 @@ test('choosing accounts: what is typed narrows the list, and all of it means onl
   assert.deepEqual(names(' BUDI '), ['Budi', 'budi 2', 'Pak Budi'])
   assert.equal(names('').length, 6)
   assert.deepEqual(names('zz'), [])
-  assert.deepEqual(addAll(['Citra'], find(list, 'budi'), [], 5), { picked: ['Citra', 'Budi', 'budi 2', 'Pak Budi'], left: 0 })
-  // What another assistant reads already takes no room of its own.
-  assert.deepEqual(addAll([], find(list, 'budi'), ['Budi', 'Andi'], 3), { picked: ['Budi', 'budi 2'], left: 1 })
+  assert.deepEqual(addAll(['Citra', 'Budi'], find(list, 'budi')), ['Citra', 'Budi', 'budi 2', 'Pak Budi'])
 })

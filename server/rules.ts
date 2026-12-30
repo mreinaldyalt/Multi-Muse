@@ -38,10 +38,11 @@ export const SETTLE_MS = 10_000
 /** A Muse at work may ask again soon, so it is stayed with, but not for ever: others wait too. */
 export const STAY_MS = 180_000
 
-export type Resting = { id: string; restedAt: number }
+/** `ahead`: how much longer it counts as having waited, next to others whose rest is over too. */
+export type Resting = { id: string; restedAt: number; ahead?: number }
 /** The account that has rested longest, if its rest is over. */
 export function nextToLook(resting: Resting[], pace: Pace, now: number): string | null {
-  const due = resting.filter((r) => now - r.restedAt >= RESTS[pace]).sort((a, b) => a.restedAt - b.restedAt)
+  const due = resting.filter((r) => now - r.restedAt >= RESTS[pace]).sort((a, b) => a.restedAt - (a.ahead ?? 0) - b.restedAt + (b.ahead ?? 0))
   return due[0]?.id ?? null
 }
 
