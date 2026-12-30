@@ -15,7 +15,7 @@
     "release": "node release.mjs",
     "check": "tsc -p tsconfig.json && svelte-check --tsconfig web/tsconfig.json --threshold error",
     "test": "node --test --test-timeout=20000 test/unit.test.ts test/features.test.ts",
-    "test:chrome": "node test/chrome.ts && node test/work.ts && node test/update.ts",
+    "test:chrome": "node test/chrome.ts && node test/crowd.ts && node test/work.ts && node test/update.ts",
     "test:screen": "node test/screen.ts && node test/stage.ts && node test/assistant.ts 1 && node test/assistant.ts 2"
   },
   "devDependencies": {

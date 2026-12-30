@@ -7,7 +7,7 @@ import { Approver } from './approve.ts'
 import { HANDED, sleep, type Chrome, type Target } from './chrome.ts'
 import { dropStale, fromChrome, inSite, toChrome, type ChromeCookie } from './cookies.ts'
 import { parseProxy, proxyLabel, Relays } from './proxy.ts'
-import { LOOK_MS, nextToLook, RESTS, SETTLE_MS, slots, STAY_MS, teamKey } from './rules.ts'
+import { LOOK_MS, lookersAllowed, nextToLook, RESTS, SETTLE_MS, slots, STAY_MS, teamKey } from './rules.ts'
 import type { Store } from './store.ts'
 import type { Account, AccountView, Cookie, ExtensionState, Phase } from './types.ts'
 
@@ -962,7 +962,10 @@ export class Manager {
     if (Date.now() - this.handsOn > 5000) this.lastQuiet = Date.now()
     else if (Date.now() - this.lastQuiet < 60_000) return
     // Other work out of sight takes its share, but one place is always left for approving.
-    while (this.lookers < Math.max(1, Math.min(this.quiet() ? 4 : 2, this.room() - (this.ghosts.size - this.lookers)))) {
+    // An account being looked at is marked failed until its look is over, also while its page is still on the way.
+    const others = [...this.ghosts.keys()].filter((id) => !this.looks.get(id)?.failed).length
+    const most = lookersAllowed(this.room(), others, this.quiet())
+    while (this.lookers < most) {
       // Where something was going on a moment ago, the next question is more likely.
       const due = this.watched().filter((a) => !this.ghosts.has(a.id) && !this.arrivals.has(a.id) && !this.measuring.has(a.id) && !this.looks.get(a.id)?.failed)
         .map((a) => ({ id: a.id, restedAt: (this.looks.get(a.id)?.at ?? 0) - (this.looks.get(a.id)?.hot ? 300_000 : 0) }))
