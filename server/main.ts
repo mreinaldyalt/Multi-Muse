@@ -112,7 +112,7 @@ const actions: Record<string, (b: Body) => unknown> = {
   'account/add': (b) => ({ id: manager.add(typeof b.name === 'string' ? b.name : undefined).id }),
   'account/change': (b) => manager.change(b.id, b),
   'account/approve-all': (b) => manager.approveAll(b.on === true),
-  'account/move': (b) => { if (typeof b.team === 'string') manager.change(b.id, { team: b.team }); manager.move(b.id, Number(b.to)) },
+  'account/move': (b) => { if (b.leave !== b.join) manager.change(b.id, { leave: b.leave, join: b.join }); manager.move(b.id, Number(b.to)) },
   'account/remove': async (b) => { await assistants.remove(b.id); await manager.remove(b.id) },
   'team/save': (b) => {
     const old = String(b.old ?? ''), name = manager.saveTeam(old, String(b.name ?? ''), ids(b.ids))

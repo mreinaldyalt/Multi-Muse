@@ -12,9 +12,9 @@
   let off = $state<string[]>([])
   let picked = $state<string[]>([])
   let packing = $state(false)
-  const teams = $derived(data.settings.teams.filter((t) => data.accounts.some((a) => a.team === t)))
+  const teams = $derived(data.settings.teams.filter((t) => data.accounts.some((a) => a.teams?.includes(t))))
   const aimed = $derived(aim.filter((t) => !t || teams.includes(t)))
-  const listed = $derived(aimed.length ? data.accounts.filter((a) => aimed.includes(a.team ?? '')) : data.accounts)
+  const listed = $derived(aimed.length ? data.accounts.filter((a) => (a.teams ?? ['']).some((t) => aimed.includes(t))) : data.accounts)
   const able = $derived(listed.filter((a) => (a.login !== 'out' && a.login !== 'blocked') || a.pendingImport))
   const to = $derived(able.filter((a) => !off.includes(a.id)))
   const files = $derived(data.files.filter((f) => picked.includes(f.id)))
@@ -73,8 +73,8 @@
     <div>
       {#if teams.length}<div class="aim" role="group" aria-label="Kirim ke kelompok">
         <button aria-pressed={!aimed.length} onclick={() => pick(null)}>Semua</button>
-        {#each teams as t}<button aria-pressed={aimed.includes(t)} onclick={() => pick(t)}>{t} <span>{data.accounts.filter((a) => a.team === t).length}</span></button>{/each}
-        {#if data.accounts.some((a) => !a.team)}<button aria-pressed={aimed.includes('')} onclick={() => pick('')}>Tanpa kelompok</button>{/if}</div>{/if}
+        {#each teams as t}<button aria-pressed={aimed.includes(t)} onclick={() => pick(t)}>{t} <span>{data.accounts.filter((a) => a.teams?.includes(t)).length}</span></button>{/each}
+        {#if data.accounts.some((a) => !a.teams)}<button aria-pressed={aimed.includes('')} onclick={() => pick('')}>Tanpa kelompok</button>{/if}</div>{/if}
       <label class="all"><input type="checkbox" checked={to.length === able.length && able.length > 0} indeterminate={to.length > 0 && to.length < able.length}
         onchange={(e) => (off = e.currentTarget.checked ? [] : able.map((a) => a.id))} />Pilih semua</label>
       <ul>

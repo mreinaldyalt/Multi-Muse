@@ -1,6 +1,8 @@
 <script lang="ts">
   import { ask, save, saveCookies, say, show, status, when, type AccountView, type Snapshot } from './panel.svelte.ts'
 
+  import Teams from './Teams.svelte'
+
   let { account: a, data, onclose }: { account: AccountView; data: Snapshot; onclose: () => void } = $props()
 
   const COLORS = ['#2f6fde', '#0e7490', '#0f8a6a', '#4d7c0f', '#b7791f', '#c2410c', '#be123c', '#a21caf', '#475569']
@@ -91,7 +93,7 @@
     <small>http, https, atau socks5. Jendela akun ini ditutup dulu saat disimpan</small>
     <span class="pair"><button class="main" disabled={!address.trim() || !!working} onclick={() => setProxy(address)}>{working === 'proxy' ? 'Memasang' : 'Pasang'}</button>{#if a.proxy}<button disabled={!!working} onclick={() => setProxy(null)}>Lepas proxy</button>{/if}</span></div>{/if}
   <div class="row"><label for="zona"><b>Zona waktu</b></label><select id="zona" value={a.timezone ?? ''} onchange={(e) => ask('account/change', { id: a.id, timezone: e.currentTarget.value })}><option value="">Ikuti komputer</option>{#each ZONES as z}<option>{z}</option>{/each}</select></div>
-  {#if data.settings.teams.length}<div class="row"><label for="kelompok"><b>Kelompok</b></label><select id="kelompok" value={a.team ?? ''} onchange={(e) => ask('account/change', { id: a.id, team: e.currentTarget.value })}><option value="">Tanpa kelompok</option>{#each data.settings.teams as t}<option>{t}</option>{/each}</select></div>{/if}
+  {#if data.settings.teams.length}<div class="row"><b>Kelompok</b><Teams account={a} teams={data.settings.teams} /></div>{/if}
   <div class="row"><label for="label"><b>Label</b></label><input id="label" class="tags" placeholder="kerja, utama" value={(a.tags ?? []).join(', ')} onchange={(e) => ask('account/change', { id: a.id, tags: e.currentTarget.value.split(',') })} /></div>
   <label class="row"><b>Sematkan di atas</b><input class="switch" type="checkbox" role="switch" checked={!!a.pinned} onchange={(e) => ask('account/change', { id: a.id, pinned: e.currentTarget.checked })} /></label>
 

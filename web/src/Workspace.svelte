@@ -16,7 +16,7 @@
   /** The group being made or changed; accounts are then ticked in the list itself. */
   let draft = $state<{ old: string; name: string; ids: string[] } | null>(null)
   function edit(old: string) {
-    draft = { old, name: old, ids: old ? data.accounts.filter((a) => a.team === old).map((a) => a.id) : [] }
+    draft = { old, name: old, ids: old ? data.accounts.filter((a) => a.teams?.includes(old)).map((a) => a.id) : [] }
     filter = 'semua'; query = ''
   }
   async function keepTeam() {
@@ -34,9 +34,10 @@
   const test = $derived(FILTERS.find(([k]) => k === filter)![2])
   const rows = $derived(numbered.filter(({ a }) => test(a) && [a.name, ...(a.tags ?? [])].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
     .sort((x, y) => Number(!!y.a.pinned) - Number(!!x.a.pinned)))
-  // Accounts by group, once there are groups; those without one come last.
+  const within = (a: AccountView, team: string) => (team ? !!a.teams?.includes(team) : !a.teams)
+  // Accounts by group, once there are groups; one in several is under each, and those without any come last.
   const sections = $derived(data.settings.teams.length && !draft
-    ? [...data.settings.teams, ''].map((team) => ({ team, head: true, rows: rows.filter(({ a }) => (a.team ?? '') === team) })).filter((p) => p.rows.length || (p.team && filter === 'semua' && !query))
+    ? [...data.settings.teams, ''].map((team) => ({ team, head: true, rows: rows.filter(({ a }) => within(a, team)) })).filter((p) => p.rows.length || (p.team && filter === 'semua' && !query))
     : [{ team: '', head: false, rows }])
   const current = $derived(data.accounts.find((a) => a.id === id) ?? null)
   const asking = $derived(data.accounts.filter((a) => a.waiting && !a.autoApprove && a.id !== id))
@@ -65,20 +66,22 @@
     if (await ask('library/link', { url: link, title: '' })) link = ''
   }
   // The order of the accounts, which is also the order of Alt+1 to Alt+9.
-  let held = $state(''), over = $state<{ id: string; after: boolean } | null>(null)
+  let held = $state(''), from = $state(''), over = $state<{ id: string; team: string; after: boolean } | null>(null)
+  /** Dragged to another group it goes there instead; with Ctrl it is in both. */
+  const regroup = (e: DragEvent, join: string) => (join === from ? {} : { join, leave: e.ctrlKey ? '' : from })
   const place = (id: string) => data.accounts.findIndex((a) => a.id === id)
-  function put() {
-    if (held && over && held !== over.id) {
-      const from = place(held), to = place(over.id) + (over.after ? 1 : 0)
-      void ask('account/move', { id: held, to: to > from ? to - 1 : to, team: data.accounts.find((a) => a.id === over!.id)?.team ?? '' })
+  function put(e: DragEvent) {
+    if (held && over && (held !== over.id || from !== over.team)) {
+      const was = place(held), to = held === over.id ? was : place(over.id) + (over.after ? 1 : 0)
+      void ask('account/move', { id: held, to: to > was ? to - 1 : to, ...regroup(e, over.team) })
     }
     held = ''; over = null
   }
-  function step(e: KeyboardEvent, a: AccountView) {
+  function step(e: KeyboardEvent, a: AccountView, team: string) {
     if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return
     e.preventDefault()
     // Past its neighbour in the same group, whatever lies between them in the whole list.
-    const near = data.accounts.filter((x) => x.team === a.team && !x.pinned === !a.pinned), next = near[near.findIndex((x) => x.id === a.id) + (e.key === 'ArrowUp' ? -1 : 1)]
+    const near = data.accounts.filter((x) => (!sections[0].head || within(x, team)) && !x.pinned === !a.pinned), next = near[near.findIndex((x) => x.id === a.id) + (e.key === 'ArrowUp' ? -1 : 1)]
     if (next) void ask('account/move', { id: a.id, to: place(next.id) })
   }
   async function toWindow() {
@@ -101,17 +104,17 @@
       <div><button class="main" disabled={!draft.name.trim()}>Simpan</button><button type="button" onclick={() => (draft = null)}>Batal</button>{#if draft.old}<button type="button" class="bare danger" onclick={dropTeam}>Hapus</button>{/if}</div></form>{/if}
     <nav>
       {#each sections as part (part.team)}
-        {#if part.head}<div class={['team', { over: overTeam === part.team }]} role="group" aria-label={part.team || 'Tanpa kelompok'} ondragover={(e) => { if (!held) return; e.preventDefault(); over = null; overTeam = part.team }} ondragleave={() => (overTeam = null)} ondrop={(e) => { if (held) { e.preventDefault(); void ask('account/change', { id: held, team: part.team }); held = ''; overTeam = null } }}>
+        {#if part.head}<div class={['team', { over: overTeam === part.team }]} role="group" aria-label={part.team || 'Tanpa kelompok'} ondragover={(e) => { if (!held) return; e.preventDefault(); over = null; overTeam = part.team }} ondragleave={() => (overTeam = null)} ondrop={(e) => { if (held) { e.preventDefault(); void ask('account/change', { id: held, ...regroup(e, part.team) }); held = ''; overTeam = null } }}>
           <button class="bare fold" aria-expanded={!folded.includes(part.team)} onclick={() => (folded = folded.includes(part.team) ? folded.filter((t) => t !== part.team) : [...folded, part.team])}><i>{folded.includes(part.team) ? '▸' : '▾'}</i><b>{part.team || 'Tanpa kelompok'}</b><span class="soft">{part.rows.length}</span></button>
           {#if part.team && !narrow}<button class="bare change" onclick={() => edit(part.team)}>Ubah</button>{/if}</div>{/if}
         {#if !part.head || !folded.includes(part.team) || query}{#each part.rows as { a, n } (a.id)}
         {@const s = status(a)}
-        {#if draft && !narrow}<label class="tick"><input type="checkbox" checked={draft.ids.includes(a.id)} onchange={(e) => { if (draft) draft.ids = e.currentTarget.checked ? [...draft.ids, a.id] : draft.ids.filter((x) => x !== a.id) }} /><span class="mark" style:background={a.color}>{n}</span><span class="who"><b>{a.name}</b>{#if a.team}<small>{a.team}</small>{/if}</span></label>
-        {:else}<a href="#muse/{a.id}" aria-current={a.id === id ? 'page' : undefined} title={narrow ? `${a.name}. ${s.text}` : 'Geser untuk mengatur urutan'}
-          class={{ held: held === a.id, above: over?.id === a.id && !over.after, below: over?.id === a.id && over.after }} draggable="true" onkeydown={(e) => step(e, a)}
-          ondragstart={(e) => { held = a.id; e.dataTransfer!.effectAllowed = 'move'; e.dataTransfer!.setData('text/plain', a.name) }} ondragend={() => { held = ''; over = null; overTeam = null }}
-          ondragover={(e) => { if (!held) return; e.preventDefault(); const r = e.currentTarget.getBoundingClientRect(); overTeam = null; over = { id: a.id, after: e.clientY > r.top + r.height / 2 } }}
-          ondrop={(e) => { if (held) { e.preventDefault(); put() } }}>
+        {#if draft && !narrow}<label class="tick"><input type="checkbox" checked={draft.ids.includes(a.id)} onchange={(e) => { if (draft) draft.ids = e.currentTarget.checked ? [...draft.ids, a.id] : draft.ids.filter((x) => x !== a.id) }} /><span class="mark" style:background={a.color}>{n}</span><span class="who"><b>{a.name}</b>{#if a.teams}<small>{a.teams.join(', ')}</small>{/if}</span></label>
+        {:else}<a href="#muse/{a.id}" aria-current={a.id === id ? 'page' : undefined} title={narrow ? `${a.name}. ${s.text}` : 'Geser untuk mengatur urutan atau pindah kelompok. Tahan Ctrl supaya ada di keduanya'}
+          class={{ held: held === a.id, above: over?.id === a.id && over.team === part.team && !over.after, below: over?.id === a.id && over.team === part.team && over.after }} draggable="true" onkeydown={(e) => step(e, a, part.team)}
+          ondragstart={(e) => { held = a.id; from = part.team; e.dataTransfer!.effectAllowed = 'copyMove'; e.dataTransfer!.setData('text/plain', a.name) }} ondragend={() => { held = ''; over = null; overTeam = null }}
+          ondragover={(e) => { if (!held) return; e.preventDefault(); const r = e.currentTarget.getBoundingClientRect(); overTeam = null; over = { id: a.id, team: part.team, after: e.clientY > r.top + r.height / 2 } }}
+          ondrop={(e) => { if (held) { e.preventDefault(); put(e) } }}>
           <span class="mark" style:background={a.color}>{n}<i class={s.tone}></i></span>
           {#if !narrow}<span class="who"><b>{a.name}</b><small class={s.tone}>{s.text}</small></span>
             {#if a.usage?.weekly !== undefined}<span class="quota" title="Kuota mingguan terpakai"><i><i class={tone(a.usage.weekly)} style:width="{a.usage.weekly}%"></i></i>{a.usage.weekly}%</span>{/if}{/if}

@@ -183,7 +183,7 @@ export class Manager {
     await this.chrome.page(tab, 'Emulation.setTimezoneOverride', { timezoneId: zone }).catch(() => {})
   }
 
-  change(id: string, patch: { name?: unknown; color?: unknown; autoApprove?: unknown; pinned?: unknown; tags?: unknown; team?: unknown; timezone?: unknown }) {
+  change(id: string, patch: { name?: unknown; color?: unknown; autoApprove?: unknown; pinned?: unknown; tags?: unknown; join?: unknown; leave?: unknown; timezone?: unknown }) {
     const account = this.need(id)
     if (typeof patch.name === 'string' && patch.name.trim()) account.name = patch.name.trim().slice(0, 40)
     if (typeof patch.color === 'string' && /^#[0-9a-f]{6}$/i.test(patch.color)) account.color = patch.color
@@ -192,7 +192,9 @@ export class Manager {
       const tags = [...new Set(patch.tags.map((t) => String(t).trim().slice(0, 24)).filter(Boolean))].slice(0, 8)
       account.tags = tags.length ? tags : undefined
     }
-    if (typeof patch.team === 'string') account.team = patch.team ? this.team(patch.team) : undefined
+    // A group's name; to leave them all, "*".
+    if (typeof patch.leave === 'string' && patch.leave) this.regroup(account, (t) => (patch.leave === '*' ? [] : t.filter((x) => x !== this.team(patch.leave as string))))
+    if (typeof patch.join === 'string' && patch.join) this.regroup(account, (t) => [...t, this.team(patch.join as string)])
     if (typeof patch.timezone === 'string') {
       try { if (patch.timezone) new Intl.DateTimeFormat('en', { timeZone: patch.timezone }) } catch { throw new Error('Zona waktu tidak dikenal') }
       account.timezone = patch.timezone || undefined
@@ -208,13 +210,19 @@ export class Manager {
     this.onChange()
   }
 
+  /** Kept in the order the groups are shown in, each once. */
+  private regroup(a: Account, change: (teams: string[]) => string[]) {
+    const next = change(a.teams ?? []), teams = this.store.settings.teams.filter((t) => next.includes(t))
+    a.teams = teams.length ? teams : undefined
+  }
+
   private team(name: string): string {
     const found = this.store.settings.teams.find((t) => teamKey(t) === teamKey(name))
     if (!found) throw new Error(`Kelompok "${name}" tidak ada`)
     return found
   }
 
-  /** Makes a group, or changes the one called `old`; it then holds exactly these accounts. */
+  /** Makes a group, or changes the one called `old`; it then holds exactly these accounts, whatever others they are in. */
   saveTeam(old: string, wanted: string, ids: string[]): string {
     const { accounts, settings } = this.store, name = wanted.replace(/\s+/g, ' ').trim().slice(0, 30), key = teamKey(name)
     if (!key) throw new Error('Beri nama kelompoknya')
@@ -222,17 +230,14 @@ export class Manager {
     if (settings.teams.some((t) => t !== old && teamKey(t) === key)) throw new Error(`Kelompok "${name}" sudah ada`)
     if (accounts.some((a) => a.name.toLowerCase() === key)) throw new Error('Nama itu sudah dipakai akun')
     settings.teams = settings.teams.includes(old) ? settings.teams.map((t) => (t === old ? name : t)) : [...settings.teams, name]
-    for (const a of accounts) {
-      if (ids.includes(a.id)) a.team = name
-      else if (a.team === old || a.team === name) a.team = undefined
-    }
+    for (const a of accounts) this.regroup(a, (t) => [...t.filter((x) => x !== old && x !== name), ...(ids.includes(a.id) ? [name] : [])])
     this.store.save()
     this.onChange()
     return name
   }
 
   removeTeam(name: string) {
-    for (const a of this.store.accounts) if (a.team === name) a.team = undefined
+    for (const a of this.store.accounts) this.regroup(a, (t) => t.filter((x) => x !== name))
     this.store.settings.teams = this.store.settings.teams.filter((t) => t !== name)
     this.store.save()
     this.onChange()

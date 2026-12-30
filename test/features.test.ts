@@ -155,10 +155,11 @@ test('asisten: satu perintah untuk banyak akun', async () => {
   assert.equal(names('semua'), all.map((a) => a.name).join())
   assert.equal(names('3'), 'Al-Bahar 86')
   assert.throws(() => names('akun1, budi'), /budi/)
-  const grouped = [{ name: 'akun1', team: 'Kerja' }, { name: 'akun2', team: 'Riset dan data' }, { name: 'akun3', team: 'Kerja' }, { name: 'akun4' }], of = (who: string) => targets(who, grouped).map((a) => a.name).join()
+  const grouped = [{ name: 'akun1', teams: ['Kerja'] }, { name: 'akun2', teams: ['Riset dan data'] }, { name: 'akun3', teams: ['Kerja', 'Riset dan data'] }, { name: 'akun4' }], of = (who: string) => targets(who, grouped).map((a) => a.name).join()
   assert.equal(of('grup kerja'), 'akun1,akun3')
-  assert.equal(of('Riset dan data, akun4'), 'akun2,akun4')
+  assert.equal(of('Riset dan data, akun4'), 'akun2,akun3,akun4')
   assert.equal(of('kelompok Kerja dan akun4'), 'akun1,akun3,akun4')
+  assert.equal(of('Kerja, Riset dan data'), 'akun1,akun3,akun2', 'yang ada di keduanya sekali saja')
   assert.throws(() => of('kelompok Lain'), /Lain/)
   assert.throws(() => names(''))
 })
@@ -174,23 +175,37 @@ test('asisten: hasil dari program tidak memicu baca lagi atau hapus', async () =
 test('asisten: kabar gagal boleh diperbaiki', async () => {
   const { allowed, commands } = await import('../server/assistant.ts')
   assert.equal(allowed(commands('MM> daftar')[0], [{ role: 'user', text: 'Dari Multi Muse, gagal: Perintah "x" tidak ada' }]), true)
+  const after = (said: string, order: string) => allowed(commands('MM> ' + order)[0], [{ role: 'user', text: 'Dari Multi Muse, ' + said }])
+  assert.deepEqual([after('bantuan, semua', 'daftar'), after('bantuan, semua', 'bantuan'), after('daftar 3 akun:', 'daftar'), after('daftar 3 akun:', 'bantuan')], [true, false, false, false], 'tidak berputar-putar')
+  // After asking what there is, it can go on with what the user wanted.
+  for (const said of ['bantuan, semua perintah:', 'daftar 3 akun:']) assert.equal(allowed(commands('MM> kelompok akun1 | Kerja')[0], [{ role: 'user', text: 'Dari Multi Muse, ' + said }]), true)
 })
 
 test('kelompok: nama, isi, dan ganti nama', async () => {
   const { Manager } = await import('../server/manager.ts')
   const store = { accounts: [{ id: 'a', name: 'Satu' }, { id: 'b', name: 'Dua' }], settings: { teams: [] }, save() {}, account(id: string) { return this.accounts.find((a: any) => a.id === id) } } as any
   const m = Object.assign(Object.create(Manager.prototype), { store, onChange() {} })
-  const teams = () => store.accounts.map((a: any) => a.team ?? '-').join()
+  const teams = () => store.accounts.map((a: any) => a.teams?.join('+') ?? '-').join()
   m.saveTeam('', 'Kerja', ['a'])
   assert.equal(teams(), 'Kerja,-')
   m.saveTeam('Kerja', 'Kantor', ['b'])
   assert.equal(teams(), '-,Kantor')
   assert.deepEqual(store.settings.teams, ['Kantor'])
   for (const bad of ['grup kantor', 'semua', '12', 'a|b', '  ', 'satu']) assert.throws(() => m.saveTeam('', bad, []), Error, bad)
-  m.change('a', { team: 'kelompok kantor' })
+  m.change('a', { join: 'kelompok kantor' })
   assert.equal(teams(), 'Kantor,Kantor')
+  // As many groups as wanted, without leaving the others.
+  for (let i = 1; i <= 30; i++) m.saveTeam('', `Tim ${i}`, ['a'])
+  assert.equal(store.accounts[0].teams.length, 31)
+  m.change('a', { join: 'Tim 3' })
+  assert.equal(store.accounts[0].teams.length, 31, 'tidak dobel')
+  m.change('a', { leave: 'Tim 3' })
+  m.saveTeam('Tim 4', 'Tim Empat', ['a', 'b'])
+  assert.ok(store.accounts[0].teams.includes('Tim Empat') && !store.accounts[0].teams.includes('Tim 3') && !store.accounts[0].teams.includes('Tim 4'))
+  assert.equal(store.accounts[1].teams.join(), 'Kantor,Tim Empat')
+  m.change('a', { leave: '*' })
   m.removeTeam('Kantor')
-  assert.equal(teams(), '-,-')
+  assert.equal(teams(), '-,Tim Empat')
 })
 
 test('berkas: disimpan, dicari, diganti', async () => {
@@ -209,5 +224,17 @@ test('berkas: disimpan, dicari, diganti', async () => {
     assert.equal(Buffer.from(f.load(f.find('promo juli.png').id).data, 'base64').toString(), 'tiga')
     f.remove(f.find('harga').id)
     assert.equal(fs.readdirSync(join(dir, 'berkas')).length, 1)
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('kelompok: data lama satu kelompok dipindahkan', async () => {
+  const { Store } = await import('../server/store.ts')
+  const fs = await import('node:fs'), { join } = await import('node:path'), dir = fs.mkdtempSync(join((await import('node:os')).tmpdir(), 'mm-kelompok-'))
+  try {
+    fs.writeFileSync(join(dir, 'accounts.json'), JSON.stringify({ accounts: [{ id: 'a', name: 'A', team: 'Kerja' }, { id: 'b', name: 'B' }], settings: { teams: ['Kerja', 'Kosong'] } }))
+    new Store(dir).save()
+    const s = new Store(dir)
+    assert.deepEqual(s.accounts.map((a) => [a.teams, 'team' in a]), [[['Kerja'], false], [undefined, false]])
+    assert.deepEqual(s.settings.teams, ['Kerja', 'Kosong'])
   } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 })

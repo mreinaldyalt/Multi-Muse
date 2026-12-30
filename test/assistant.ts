@@ -99,13 +99,21 @@ try {
   })
 
   } else {
+  await say('ujar: MM> bantuan')
+  await until('bantuan hanya saat diminta', () => sent.some((s) => s.who === 'Bos' && s.text.startsWith('Dari Multi Muse, bantuan')))
+  assert.ok(!sent[0].text.includes('Uji1') && sent[0].text.length < 1100, 'pesan awal pendek, tanpa nama akun')
   await say('ujar: Kucek dulu.;;MM> daftar')
   const list = await until('daftar akun per kelompok', () => sent.find((s) => s.who === 'Bos' && s.text.startsWith('Dari Multi Muse, daftar')))
   assert.match(list.text, /Kelompok Kerja: Uji1, Uji2\nKelompok Riset: Uji3, Uji4\nTanpa kelompok: Satu, Uji5/)
   await say('ujar: MM> broadcast grup kerja + promo | Ini promonya;;MM> broadcast Riset | Cari data')
   await until('broadcast per kelompok dengan gambar', () => ['Uji1', 'Uji2'].every((w) => sent.some((s) => s.who === w && s.text === 'Ini promonya' && s.file === 'promo.png')) && ['Uji3', 'Uji4'].every((w) => sent.some((s) => s.who === w && s.text === 'Cari data' && !s.file)), 60)
   await sleep(7000)
-  await say('ujar: MM> kelompok Uji5 | Baru sekali;;MM> chat Hantu | halo;;MM> ngawur')
+  await say('ujar: MM> kelompok Uji1 | Riset')
+  await sleep(2500)
+  await say('ujar: MM> broadcast Kerja, Riset | untuk dua kelompok')
+  await until('akun di dua kelompok dikirimi sekali', () => ['Uji1', 'Uji2', 'Uji3', 'Uji4'].every((w) => sent.filter((s) => s.who === w && s.text === 'untuk dua kelompok').length === 1), 60)
+  await sleep(7000)
+  await say('ujar: MM> kelompok Uji1 | lepas Riset;;MM> chat Hantu | halo;;MM> ngawur')
   const wrong = await until('yang gagal dikabarkan sekali', () => sent.find((s) => s.who === 'Bos' && s.text.startsWith('Dari Multi Muse, gagal:')))
   assert.ok(wrong.text.includes('Hantu') && wrong.text.includes('ngawur'))
 

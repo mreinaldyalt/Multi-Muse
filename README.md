@@ -32,8 +32,8 @@ Akun yang disematkan selalu di atas.
 
 ## Kelompok
 
-Akun bisa dibagi per kelompok, misalnya Kerja dan Riset. Buat dan isi kelompok di **Kelola akun**, atau lewat **+ Kelompok**
-di daftar kiri. Akun juga bisa digeser ke kelompok lain. Nama kelompok berlaku di Broadcast dan di perintah asisten.
+Akun bisa dibagi per kelompok, misalnya Kerja dan Riset. Satu akun boleh ada di banyak kelompok, tanpa batas. Buat dan isi kelompok di **Kelola akun**, atau lewat **+ Kelompok**
+di daftar kiri. Akun juga bisa digeser ke kelompok lain; tahan Ctrl supaya ada di keduanya. Nama kelompok berlaku di Broadcast dan di perintah asisten.
 
 ## Asisten
 
@@ -42,10 +42,10 @@ dibatasi ke satu kelompok. **Buka chat** membuka Muse yang asli di jendela kecil
 "sapa akun1 sampai akun5", atau "broadcast ke grup kerja: rapat jam 3, lampirkan jadwal.pdf".
 
 Asisten menulis baris `MM>` di jawabannya, dan program ini menjalankannya di latar untuk beberapa akun sekaligus:
-`chat`, `broadcast`, `daftar`, `kelompok`, `lihat`, `status`, `kuota`, `approve`, `buka`, `tutup`, `tambah`, `nama`,
+`chat`, `broadcast`, `daftar`, `bantuan`, `kelompok`, `lihat`, `status`, `kuota`, `approve`, `buka`, `tutup`, `tambah`, `nama`,
 `label`, `sematkan`, `proxy`, `lanjutkan`, `hapus`, `pulihkan`, `aktivitas`, `batal`.
 
-- Akun asisten dikirimi satu pesan aturan di awal. Setelah itu, data hanya dikirim kalau Anda menanyakannya, dan satu
+- Akun asisten dikirimi satu pesan pendek, sekali saja. Daftar perintah lengkap dimintanya sendiri lewat `bantuan`. Setelah itu, data hanya dikirim kalau Anda menanyakannya, dan satu
   pesan singkat kalau ada perintah yang gagal.
 - Asisten tidak bisa menyuruh asisten lain.
 - Akun yang dihapus asisten disimpan di `data/sampah` bersama loginnya, dan bisa dipulihkan.

@@ -27,8 +27,8 @@ export type Account = {
   lastUrl?: string
   pinned?: boolean
   tags?: string[]
-  /** The group it belongs to, by name. */
-  team?: string
+  /** The groups it belongs to, by name; as many as wanted. */
+  teams?: string[]
   /** How its proxy is shown; the full address is kept locked away. */
   proxy?: string
   proxyPort?: number

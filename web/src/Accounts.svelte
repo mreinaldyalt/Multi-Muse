@@ -1,6 +1,7 @@
 <script lang="ts">
   import { ask, say, show, type Snapshot } from './panel.svelte.ts'
   import Detail from './Detail.svelte'
+  import Teams from './Teams.svelte'
 
   let { data, onimport }: { data: Snapshot; onimport: () => void } = $props()
   const LOGIN = { in: ['Sudah login', 'live'], out: ['Perlu login', 'bad'], blocked: ['Dibatasi Meta', 'bad'], unknown: ['Belum dicek', 'off'] } as const
@@ -16,7 +17,7 @@
 
   const teams = $derived(data.settings.teams)
   const at = $derived(team && !teams.includes(team) ? null : team)
-  const rows = $derived(data.accounts.map((a, i) => ({ a, n: i + 1 })).filter(({ a }) => (at === null || (a.team ?? '') === at) && [a.name, ...(a.tags ?? [])].join(' ').toLowerCase().includes(query.trim().toLowerCase())))
+  const rows = $derived(data.accounts.map((a, i) => ({ a, n: i + 1 })).filter(({ a }) => (at === null || (at ? a.teams?.includes(at) : !a.teams)) && [a.name, ...(a.tags ?? [])].join(' ').toLowerCase().includes(query.trim().toLowerCase())))
   // Only what can be seen is acted on.
   const picked = $derived(rows.filter(({ a }) => ticked.includes(a.id)).map(({ a }) => a.id))
   const chosen = $derived(data.accounts.find((a) => a.id === detail) ?? null)
@@ -25,20 +26,26 @@
   async function add() {
     const made = await ask<{ id: string }>('account/add', { name: fresh })
     if (!made) return
-    if (at) await ask('account/change', { id: made.id, team: at })
+    if (at) await ask('account/change', { id: made.id, join: at })
     fresh = ''
     say('Akun dibuat. Login di halaman Muse ini')
     show(made.id)
   }
-  async function move(to: string) {
+  async function join(to: string) {
     if (to === '+') { naming = { old: '', name: '' }; return }
     const ids = picked
-    for (const id of ids) if (!await ask('account/change', { id, team: to })) return
+    for (const id of ids) if (!await ask('account/change', { id, join: to })) return
     ticked = []
-    say(to ? `${ids.length} akun masuk ${to}` : `${ids.length} akun dilepas dari kelompoknya`)
+    say(`${ids.length} akun masuk ${to}`)
+  }
+  async function leave(from: string) {
+    const ids = picked
+    for (const id of ids) if (!await ask('account/change', { id, leave: from })) return
+    ticked = []
+    say(`${ids.length} akun keluar dari ${from}`)
   }
   async function keep() {
-    const { old } = naming!, made = await ask<{ name: string }>('team/save', { ...naming, ids: old ? data.accounts.filter((a) => a.team === old).map((a) => a.id) : picked })
+    const { old } = naming!, made = await ask<{ name: string }>('team/save', { ...naming, ids: old ? data.accounts.filter((a) => a.teams?.includes(old)).map((a) => a.id) : picked })
     if (!made) return
     naming = null; ticked = []; team = made.name
   }
@@ -70,8 +77,8 @@
     {:else}
       <div class="teams" role="group" aria-label="Kelompok">
         <button aria-pressed={at === null} onclick={() => (team = null)}>Semua <span>{data.accounts.length}</span></button>
-        {#each teams as t}<button aria-pressed={at === t} onclick={() => (team = t)}>{t} <span>{data.accounts.filter((a) => a.team === t).length}</span></button>{/each}
-        {#if teams.length}<button aria-pressed={at === ''} onclick={() => (team = '')}>Tanpa kelompok <span>{data.accounts.filter((a) => !a.team).length}</span></button>{/if}
+        {#each teams as t}<button aria-pressed={at === t} onclick={() => (team = t)}>{t} <span>{data.accounts.filter((a) => a.teams?.includes(t)).length}</span></button>{/each}
+        {#if teams.length}<button aria-pressed={at === ''} onclick={() => (team = '')}>Tanpa kelompok <span>{data.accounts.filter((a) => !a.teams).length}</span></button>{/if}
         <button class="bare" onclick={() => (naming = { old: '', name: '' })}>+ Kelompok baru</button>
       </div>
 
@@ -80,9 +87,10 @@
             <!-- svelte-ignore a11y_autofocus -->
             <input id="nama-kelompok" aria-label="Nama kelompok" placeholder="Nama kelompok" maxlength="30" autofocus bind:value={naming.name} /><button class="main" disabled={!naming.name.trim()}>{naming.old ? 'Ganti nama' : picked.length ? `Buat dengan ${picked.length} akun` : 'Buat'}</button><button type="button" onclick={() => (naming = null)}>Batal</button></form>
         {:else if picked.length}<b>{picked.length} dipilih</b>
-          <select id="pindah" aria-label="Pindahkan ke kelompok" value="" onchange={(e) => { void move(e.currentTarget.value === '-' ? '' : e.currentTarget.value); e.currentTarget.value = '' }}><option value="" disabled>Pindahkan ke kelompok</option>{#each teams as t}<option value={t}>{t}</option>{/each}<option value="-">Tanpa kelompok</option><option value="+">Kelompok baru</option></select>
+          <select id="pindah" aria-label="Tambahkan ke kelompok" value="" onchange={(e) => { void join(e.currentTarget.value); e.currentTarget.value = '' }}><option value="" disabled>Tambahkan ke kelompok</option>{#each teams.filter((t) => t !== at) as t}<option value={t}>{t}</option>{/each}<option value="+">Kelompok baru</option></select>
+          {#if at}<button onclick={() => leave(at!)}>Keluarkan dari {at}</button>{/if}
           <button class="danger" onclick={() => doom(picked)}>Hapus</button><button class="bare" onclick={() => (ticked = [])}>Batal pilih</button>
-        {:else}{#if at}<button onclick={() => (naming = { old: at!, name: at! })}>Ganti nama kelompok</button><button class="bare danger" onclick={drop}>Hapus kelompok</button>{:else}<span class="soft">Centang akun untuk memindahkan atau menghapusnya</span>{/if}{/if}
+        {:else}{#if at}<button onclick={() => (naming = { old: at!, name: at! })}>Ganti nama kelompok</button><button class="bare danger" onclick={drop}>Hapus kelompok</button>{:else}<span class="soft">Centang akun untuk dikelompokkan atau dihapus</span>{/if}{/if}
         <input id="cari" type="search" placeholder="Cari akun" aria-label="Cari akun" bind:value={query} />
       </div>
 
@@ -94,7 +102,7 @@
             <tr class={{ on: ticked.includes(a.id) || detail === a.id }}>
               <td class="tick"><input type="checkbox" aria-label="Pilih {a.name}" checked={ticked.includes(a.id)} onchange={(e) => (ticked = e.currentTarget.checked ? [...ticked, a.id] : ticked.filter((x) => x !== a.id))} /></td>
               <td><button class="name" title="Nama, proxy, extension, dan lainnya" onclick={() => (detail = detail === a.id ? null : a.id)}><span class="mark" style:background={a.color}>{n}</span><b>{a.name}</b></button></td>
-              <td><select aria-label="Kelompok {a.name}" value={a.team ?? ''} disabled={!teams.length} onchange={(e) => ask('account/change', { id: a.id, team: e.currentTarget.value })}><option value="">Tanpa kelompok</option>{#each teams as t}<option value={t}>{t}</option>{/each}</select></td>
+              <td><Teams account={a} {teams} /></td>
               <td><span class="state {tone}">{word}</span></td>
               <td class="act"><button class="bare danger" onclick={() => doom([a.id])}>Hapus</button></td>
             </tr>
@@ -123,8 +131,7 @@
   .tick { width: 36px } .tick input { display: block } tr.on { background: var(--side) } tbody tr:hover { background: var(--hover) }
   .name { padding: 0; border: 0; background: none !important; gap: 12px; max-width: 100% } .name b { font-weight: 600; overflow: hidden; text-overflow: ellipsis } .name:hover b { text-decoration: underline; text-underline-offset: 3px }
   .mark { flex: none; display: grid; place-content: center; min-width: 28px; height: 28px; padding: 0 5px; border-radius: 6px; color: #fff; font-weight: 650; font-size: 13px }
-  td select { width: 170px; min-height: 32px; border-color: transparent; background: none } td select:hover:not(:disabled), td select:focus { border-color: var(--edge); background: var(--bg) } td select option { background: var(--bg) } td select:disabled { color: var(--soft) }
   .act { text-align: right }
   .ask { display: grid; gap: 14px; padding: 22px } .list { max-height: 160px; overflow: auto } .buttons { display: flex; gap: 8px } dialog { width: min(440px, calc(100vw - 32px)) }
-  @media (max-width: 860px) { .split.open { grid-template-columns: minmax(0, 1fr) } td select { width: 130px } }
+  @media (max-width: 860px) { .split.open { grid-template-columns: minmax(0, 1fr) } }
 </style>

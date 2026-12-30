@@ -21,6 +21,7 @@ export class Store {
     this.accounts = saved.accounts ?? []
     this.settings = { ...DEFAULTS, ...saved.settings }
     this.log = this.readLog()
+    this.settle()
   }
 
   private file(name: string) { return join(this.dir, name) }
@@ -44,9 +45,17 @@ export class Store {
     renameSync(file + '.tmp', file)
   }
 
+  /** Accounts from an earlier version, a backup or the bin: one group each back then, and perhaps one not known here. */
+  private settle() {
+    for (const a of this.accounts as (Account & { team?: string })[]) {
+      if (a.team && !a.teams) a.teams = [a.team]
+      delete a.team
+      for (const t of a.teams ?? []) if (!this.settings.teams.includes(t)) this.settings.teams = [...this.settings.teams, t]
+    }
+  }
+
   save() {
-    // An account that comes back from a backup or the bin may bring a group of its own.
-    for (const { team } of this.accounts) if (team && !this.settings.teams.includes(team)) this.settings.teams = [...this.settings.teams, team]
+    this.settle()
     this.write('accounts.json', { accounts: this.accounts, settings: this.settings })
   }
 
