@@ -247,7 +247,7 @@ export class Chrome {
   }
 
   private async launch(profile: string, url: string, quiet: boolean) {
-    if (!this.path) throw new Error('Google Chrome tidak ditemukan. Pasang dulu dari google.com/chrome')
+    if (!this.path) throw new Error('Google Chrome dan Microsoft Edge tidak ditemukan. Pasang salah satunya dulu')
     // Held by a Chrome that is still closing; a new one would only hand its page to that one.
     await this.unlocked()
     const port = await freePort()
