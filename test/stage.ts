@@ -50,6 +50,8 @@ try {
   const js = async (tab: string, expression: string) => (await chrome.page(tab, 'Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result?.value
   const pid = (await chrome.send('SystemInfo.getProcessInfo')).processInfo.find((p: any) => p.type === 'browser').id
   windows = () => execFileSync('powershell', ['-NoProfile', '-Command', LOOK + `[W]::N(${pid})`]).toString().trim().split(/\r?\n/).filter(Boolean).map((l) => { const [title, x, y, w, h] = l.split('|'); return { title, x: +x, y: +y, w: +w, h: +h } })
+    // The keyboard sign Windows itself puts on a desktop of its own.
+    .filter((w) => w.title || w.w !== w.h)
   /** How far, in pixels, Muse's page is off the place kept for it: left, top, right, bottom. It has to lie above the panel. */
   const off = async (who: string) => {
     const list = windows!(), p = list.findIndex((w) => w.title === 'Multi Muse'), m = list.findIndex((w) => w.title.startsWith('Muse'))
@@ -73,6 +75,10 @@ try {
   // It may be covered by whatever the user is doing meanwhile.
   await chrome.page(panel(), 'Emulation.setFocusEmulationEnabled', { enabled: true })
   await until('daftar akun tampil', () => js(panel(), `document.querySelectorAll('aside nav a').length === 2`))
+  await js(panel(), `(()=>{const [a,b]=document.querySelectorAll('aside nav a'),d=new DataTransfer(),r=b.getBoundingClientRect(),f=(e,t,y)=>e.dispatchEvent(new DragEvent(t,{bubbles:true,cancelable:true,dataTransfer:d,clientY:y}));f(a,'dragstart',0);f(b,'dragover',r.bottom-3);f(b,'drop',r.bottom-3);f(a,'dragend',0)})()`)
+  await until('urutan akun digeser', async () => (await js(panel(), `[...document.querySelectorAll('aside nav b')].map(b=>b.innerText).join()`)) === 'Dua,Satu')
+  await js(panel(), `[...document.querySelectorAll('aside nav a')][1].dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',altKey:true,bubbles:true}))`)
+  await until('dan dikembalikan dengan Alt+panah', async () => (await js(panel(), `[...document.querySelectorAll('aside nav b')].map(b=>b.innerText).join()`)) === 'Satu,Dua')
   let from = Date.now()
   await pick(0)
   await until('akun 1 menempel di panel', placed)

@@ -45,6 +45,21 @@
   async function keep() {
     if (await ask('library/link', { url: link, title: '' })) link = ''
   }
+  // The order of the accounts, which is also the order of Alt+1 to Alt+9.
+  let held = $state(''), over = $state<{ id: string; after: boolean } | null>(null)
+  const place = (id: string) => data.accounts.findIndex((a) => a.id === id)
+  function put() {
+    if (held && over && held !== over.id) {
+      const from = place(held), to = place(over.id) + (over.after ? 1 : 0)
+      void ask('account/move', { id: held, to: to > from ? to - 1 : to })
+    }
+    held = ''; over = null
+  }
+  function step(e: KeyboardEvent, a: AccountView) {
+    if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return
+    e.preventDefault()
+    void ask('account/move', { id: a.id, to: Math.max(0, place(a.id) + (e.key === 'ArrowUp' ? -1 : 1)) })
+  }
   async function toWindow() {
     if (await run('jendela', 'account/open', { id })) say('Akun dibuka di jendela Chrome')
   }
@@ -61,7 +76,11 @@
     <nav>
       {#each rows as { a, n } (a.id)}
         {@const s = status(a)}
-        <a href="#muse/{a.id}" aria-current={a.id === id ? 'page' : undefined} title={narrow ? `${a.name}. ${s.text}` : undefined}>
+        <a href="#muse/{a.id}" aria-current={a.id === id ? 'page' : undefined} title={narrow ? `${a.name}. ${s.text}` : 'Geser untuk mengatur urutan'}
+          class={{ held: held === a.id, above: over?.id === a.id && !over.after, below: over?.id === a.id && over.after }} draggable="true" onkeydown={(e) => step(e, a)}
+          ondragstart={(e) => { held = a.id; e.dataTransfer!.effectAllowed = 'move'; e.dataTransfer!.setData('text/plain', a.name) }} ondragend={() => { held = ''; over = null }}
+          ondragover={(e) => { if (!held) return; e.preventDefault(); const r = e.currentTarget.getBoundingClientRect(); over = { id: a.id, after: e.clientY > r.top + r.height / 2 } }}
+          ondrop={(e) => { if (held) { e.preventDefault(); put() } }}>
           <span class="mark" style:background={a.color}>{n}<i class={s.tone}></i></span>
           {#if !narrow}<span class="who"><b>{a.name}</b><small class={s.tone}>{s.text}</small></span>
             {#if a.usage?.weekly !== undefined}<span class="quota" title="Kuota mingguan terpakai"><i><i class={tone(a.usage.weekly)} style:width="{a.usage.weekly}%"></i></i>{a.usage.weekly}%</span>{/if}{/if}
@@ -114,6 +133,7 @@
   nav { flex: 1; overflow-y: auto; padding: 2px 8px; scrollbar-width: thin }
   nav a { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 4px 8px; border-radius: 7px; color: inherit; text-decoration: none }
   nav a:hover { background: var(--hover) } nav a[aria-current] { background: var(--bg); box-shadow: inset 0 0 0 1px var(--edge) }
+  nav a.held { opacity: .45 } nav a.above { box-shadow: inset 0 2px var(--ink) } nav a.below { box-shadow: inset 0 -2px var(--ink) }
   .narrow nav { padding: 8px 6px } .narrow nav a { justify-content: center }
   .mark { position: relative; flex: none; display: grid; place-content: center; min-width: 28px; height: 28px; padding: 0 4px; border-radius: 6px; color: #fff; font-weight: 650; font-size: 13px }
   .mark > i { position: absolute; right: -3px; bottom: -3px; width: 10px; height: 10px; border: 2px solid var(--side); border-radius: 50%; background: var(--soft) } .mark > i.off, .mark > i.calm { display: none } .mark > i.live { background: var(--live) } .mark > i.wait { background: var(--wait) } .mark > i.bad { background: var(--bad) }

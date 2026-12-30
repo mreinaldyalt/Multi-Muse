@@ -25,6 +25,11 @@ yang muat di RAM. Jendela pembantunya tidak muncul di taskbar atau Alt+Tab.
 Panel juga bisa dibuka di browser lain lewat `http://localhost:7788`. Di sana Muse berupa siaran gambar, yang tidak semulus
 jendela aplikasi, dan hanya jalan selama jendela aplikasinya tertutup.
 
+## Urutan akun
+
+Geser akun di daftar kiri ke atas atau ke bawah, atau pilih akunnya lalu Alt+panah. Alt+1 sampai Alt+9 mengikuti urutan ini.
+Akun yang disematkan selalu di atas.
+
 ## Asisten
 
 Satu akun bisa disuruh mengatur akun lain lewat chat biasa. Di menu **Asisten**, pilih akunnya, lalu **Buka chat**: Muse yang

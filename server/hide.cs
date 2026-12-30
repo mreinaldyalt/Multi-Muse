@@ -31,6 +31,9 @@ static class Hide {
   [DllImport("user32")] static extern bool RegisterHotKey(IntPtr window, int id, uint with, uint key);
   [DllImport("user32")] static extern bool UnregisterHotKey(IntPtr window, int id);
   [DllImport("user32")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32")] static extern bool SetForegroundWindow(IntPtr window);
+  [DllImport("user32")] static extern short GetAsyncKeyState(int key);
+  [DllImport("user32")] static extern bool AttachThreadInput(uint from, uint to, bool on);
   struct Rect { public int l, t, r, b; }
   [DllImport("user32")] static extern int GetMessage(out Message m, IntPtr window, uint from, uint to);
   [DllImport("user32")] static extern bool PostThreadMessage(uint thread, uint what, IntPtr a, IntPtr b);
@@ -45,7 +48,9 @@ static class Hide {
   /** Windows by the name the program gave them while they were still empty. */
   static readonly Dictionary<string, IntPtr> named = new Dictionary<string, IntPtr>();
   static readonly Queue<string> orders = new Queue<string>();
-  static IntPtr panel, shown;
+  static IntPtr panel, shown, typing, before; // the last two are where the user is, and was
+  static int changed, stolen = Environment.TickCount - 10000;
+  static bool byUser = true;
   static int[] place; // in the panel's page: left, top, width, height; size of that page; then of Muse's own window the border and what is above its page
   static bool keys;
 
@@ -96,6 +101,40 @@ static class Hide {
     for (int i = 1; i < 10; i++) if (want) RegisterHotKey(IntPtr.Zero, i, 1, (uint)(0x30 + i)); else UnregisterHotKey(IntPtr.Zero, i);
   }
 
+  /**
+   * Chrome brings a window forward when it makes or wakes it, and Windows picks another once that is put away. Neither is the
+   * user's doing, so their typing goes back to where it was.
+   */
+  static void Front(IntPtr window) {
+    uint process;
+    GetWindowThreadProcessId(window, out process);
+    int now = Environment.TickCount;
+    bool chosen = Down(1) || Down(2) || Down(0x12) || Down(0x5B);
+    if (process == chrome && window != typing) {
+      bool work = window != shown && (ours.Contains(window) || IsIconic(window));
+      if (work) stolen = now;
+      if (work || (now - stolen < 700 && !chosen && !(window == shown && typing == panel))) { Back(); return; }
+    }
+    if (window == typing) return;
+    before = typing; typing = window; changed = now; byUser = chosen;
+  }
+  static bool Down(int key) { return (GetAsyncKeyState(key) & 0x8001) != 0; }
+  static void Back() {
+    if (typing == IntPtr.Zero || !IsWindowVisible(typing) || IsIconic(typing)) return;
+    uint process, me = GetCurrentThreadId(), front = GetWindowThreadProcessId(GetForegroundWindow(), out process);
+    if (process != chrome) return; // the user is in another program by now
+    AttachThreadInput(me, front, true);
+    SetForegroundWindow(typing);
+    AttachThreadInput(me, front, false);
+  }
+  /** A new working window: whatever came forward just before it was known came because of it. */
+  static void Born() {
+    int now = Environment.TickCount;
+    stolen = now;
+    if (now - changed < 500 && !byUser && before != IntPtr.Zero) typing = before;
+    if (GetForegroundWindow() != typing) Back();
+  }
+
   static bool Starts(string text, params string[] with) { foreach (var w in with) if (text.StartsWith(w)) return true; return false; }
 
   static void Look(IntPtr window) {
@@ -126,6 +165,7 @@ static class Hide {
         || (Environment.TickCount - born[window] < 3000 && Starts(title, "about:blank"));
       if (!work) return;
       ours.Add(window);
+      Born();
     }
     if (IsWindowVisible(window)) ShowWindowAsync(window, 0);
     var name = new StringBuilder(128);
@@ -151,7 +191,7 @@ static class Hide {
         if (window == panel) { panel = IntPtr.Zero; shown = IntPtr.Zero; }
         if (window == shown) shown = IntPtr.Zero;
         foreach (var n in new List<string>(named.Keys)) if (named[n] == window) named.Remove(n);
-      } else if (what == 3) Keys(window);
+      } else if (what == 3) { Front(window); Keys(window); }
       else Look(window);
     };
     SetWinEventHook(0x8001, 0x8002, IntPtr.Zero, seen, chrome, 0, 0);
@@ -160,6 +200,7 @@ static class Hide {
     SetWinEventHook(3, 3, IntPtr.Zero, seen, 0, 0, 0);
     EnumWindows((window, more) => { Look(window); return true; }, IntPtr.Zero);
     joining = false;
+    typing = GetForegroundWindow();
     uint main = GetCurrentThreadId();
     var browser = Process.GetProcessById((int)chrome);
     browser.EnableRaisingEvents = true;

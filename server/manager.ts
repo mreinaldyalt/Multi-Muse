@@ -604,6 +604,7 @@ export class Manager {
    * An account's real Muse in a small window that stays on top, in a space apart: neither the panel nor an extension in the
    * account's own window can see it.
    */
+  private mini = ''
   async openMini(account: Account, spot?: { left: number; top: number; width: number; height: number }): Promise<Live> {
     const { chrome } = this, live = await this.summon(account), empty = live.tab
     const { left, top, width, height } = spot ?? await chrome.page(empty, 'Runtime.evaluate', { expression: '({left:screen.availWidth-430,top:screen.availHeight-650,width:410,height:630})', returnByValue: true }).then((r) => r.result.value)
@@ -620,10 +621,11 @@ export class Manager {
     await chrome.page(tab, 'Page.navigate', { url: this.muse })
     await chrome.send('Browser.setWindowBounds', { windowId: (await chrome.send('Browser.getWindowForTarget', { targetId: tab })).windowId, bounds: { left, top, width, height } }).catch(() => {})
     await chrome.closePage(empty)
+    this.mini = account.id
     return live
   }
   rememberMini(account: Account, live: Live) { return this.remember(account.id, live).catch(() => {}) }
-  closeMini(account: Account, live: Live) { return this.release(account, live) }
+  closeMini(account: Account, live: Live) { this.mini = ''; return this.release(account, live) }
 
   private guardTab() { return [...this.chrome.targets.values()].find((t) => t.url === this.home + '/guard')?.targetId }
 
@@ -862,7 +864,7 @@ export class Manager {
     if (tab && this.guardIdle > 10) void this.chrome.send('Target.closeTarget', { targetId: tab }).catch(() => {})
   }
 
-  private watched() { return this.store.accounts.filter((a) => a.autoApprove && a.login !== 'out' && a.login !== 'blocked' && !this.live.has(a.id)) }
+  private watched() { return this.store.accounts.filter((a) => a.autoApprove && a.login !== 'out' && a.login !== 'blocked' && !this.live.has(a.id) && a.id !== this.mini) }
 
   watchInfo() {
     const count = this.watched().length
