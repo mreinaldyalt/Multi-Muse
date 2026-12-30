@@ -27,8 +27,7 @@
   }
   let narrow = $state(localStorage.getItem('sempit') === '1')
   let shelf = $state<Library>({ prompts: [], links: [] })
-  let sheet = $state<'' | 'lanjut' | 'tautan'>('')
-  let to = $state(''), wish = $state(''), link = $state(''), working = $state('')
+  let working = $state('')
 
   const numbered = $derived(data.accounts.map((a, i) => ({ a, n: i + 1 })))
   const test = $derived(FILTERS.find(([k]) => k === filter)![2])
@@ -41,12 +40,9 @@
     : [{ team: '', head: false, rows }])
   const current = $derived(data.accounts.find((a) => a.id === id) ?? null)
   const asking = $derived(data.accounts.filter((a) => a.waiting && !a.autoApprove && a.id !== id))
-  const usable = $derived(data.accounts.filter((a) => a.id !== id && a.login !== 'out' && a.login !== 'blocked').sort((x, y) => (x.usage?.weekly ?? 50) - (y.usage?.weekly ?? 50)))
-  const best = $derived(data.accounts.filter((a) => a.login === 'in' && a.usage?.weekly !== undefined).sort((x, y) => x.usage!.weekly! - y.usage!.weekly!)[0])
   const open = $derived(data.accounts.filter((a) => a.phase !== 'closed' && !a.hidden).length)
   const rev = $derived(data.revs.library)
   $effect(() => { void rev; void ask<Library>('library/get').then((r) => { if (r) shelf = r }) })
-  $effect(() => { void id; sheet = ''; wish = '' })
   $effect(() => localStorage.setItem('sempit', narrow ? '1' : '0'))
   const tone = (used: number) => (used >= 90 ? 'bad' : used >= 70 ? 'wait' : 'live')
 
@@ -55,15 +51,6 @@
     const r = await ask(action, body)
     working = ''
     return r
-  }
-  async function handoff() {
-    const goal = usable.find((a) => a.id === to) ?? usable[0]
-    if (!await run('lanjut', 'account/handoff', { from: id, to: goal.id, wish })) return
-    say(`Sudah ditulis di kotak pesan ${goal.name}. Periksa lalu kirim`)
-    show(goal.id)
-  }
-  async function keep() {
-    if (await ask('library/link', { url: link, title: '' })) link = ''
   }
   // The order of the accounts, which is also the order of Alt+1 to Alt+9.
   let held = $state(''), from = $state(''), over = $state<{ id: string; team: string; after: boolean } | null>(null)
@@ -83,9 +70,6 @@
     // Past its neighbour in the same group, whatever lies between them in the whole list.
     const near = data.accounts.filter((x) => (!sections[0].head || within(x, team)) && !x.pinned === !a.pinned), next = near[near.findIndex((x) => x.id === a.id) + (e.key === 'ArrowUp' ? -1 : 1)]
     if (next) void ask('account/move', { id: a.id, to: place(next.id) })
-  }
-  async function toWindow() {
-    if (await run('jendela', 'account/open', { id })) say('Akun dibuka di jendela Chrome')
   }
 </script>
 
@@ -134,18 +118,7 @@
         <label class="auto"><input class="switch" type="checkbox" role="switch" checked={current.autoApprove} onchange={(e) => ask('account/change', { id, autoApprove: e.currentTarget.checked })} />Auto approve</label>
         <span class="gap"></span>
         {#if current.usage?.weekly !== undefined}<span class="soft" title="Dibaca {when(current.usage.at)}{current.usage.reset ? `, reset ${current.usage.reset}` : ''}. Diperbarui sendiri">Kuota terpakai {current.usage.weekly}%</span>{/if}
-        {#if best && best.id !== id}<button title="{best.name}, {best.usage!.weekly}% terpakai" onclick={() => show(best.id)}>Kuota terlonggar</button>{/if}
-        {#if usable.length}<button aria-expanded={sheet === 'lanjut'} onclick={() => (sheet = sheet === 'lanjut' ? '' : 'lanjut')}>Lanjutkan di akun lain</button>{/if}
-        <button aria-expanded={sheet === 'tautan'} onclick={() => (sheet = sheet === 'tautan' ? '' : 'tautan')}>Tautan</button>
-        {#if !current.window}<button disabled={!!working} title={app ? 'Untuk memasang dan memakai extension Muse' : 'Untuk memasang extension atau memakai mikrofon'} onclick={toWindow}>Jendela Chrome</button>{/if}
       </div>
-      {#if sheet === 'lanjut'}
-        <div class="sheet"><select aria-label="Akun tujuan" value={usable.some((a) => a.id === to) ? to : usable[0]?.id} onchange={(e) => (to = e.currentTarget.value)}>{#each usable as a}<option value={a.id}>{a.name}{a.usage?.weekly !== undefined ? `, ${a.usage.weekly}% terpakai` : ''}</option>{/each}</select>
-          <input id="lanjut-pesan" aria-label="Yang harus dikerjakan berikutnya" placeholder="Yang harus dikerjakan berikutnya" bind:value={wish} /><button class="main" disabled={!!working} onclick={handoff}>{working === 'lanjut' ? 'Memindahkan' : 'Pindahkan'}</button></div>
-      {:else if sheet === 'tautan'}
-        <div class="sheet links">{#each shelf.links as l (l.id)}<button onclick={() => { sheet = ''; void ask('account/visit', { id, url: l.url }) }}>{l.title}</button>{/each}
-          <input id="tautan-baru" type="url" aria-label="Tautan baru" placeholder="https://muse.ai/... untuk disimpan" bind:value={link} onkeydown={(e) => { if (e.key === 'Enter') void keep() }} /><button disabled={!link} onclick={keep}>Simpan</button></div>
-      {/if}
       {#if shelf.prompts.length && !current.window}
         <div class="prompts"><span class="soft">Prompt</span>{#each shelf.prompts.slice(0, 12) as p (p.id)}<button title="Ditaruh di kotak pesan, belum dikirim" disabled={!!working} onclick={() => run('prompt', 'account/compose', { id, text: p.text })}>{p.name}</button>{/each}</div>
       {/if}
@@ -183,8 +156,7 @@
   section { display: flex; flex-direction: column; min-height: 0 }
   .bar { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 6px 12px; border-bottom: 1px solid var(--line); flex-wrap: wrap } .bar > * { flex: none } .bar button { min-height: 32px; padding: 0 11px } .gap { flex: 1 !important }
   .bar h1 { font-size: 16px; padding: 0 4px } .icon { width: 32px; padding: 0 !important; font-size: 17px } .auto { display: flex; align-items: center; gap: 9px; min-height: 36px; padding: 0 10px; border-radius: 6px; color: var(--soft); cursor: pointer; user-select: none } .auto:hover { background: var(--hover); color: var(--ink) } .pair { display: flex; gap: 8px } .bar .pair { gap: 0 }
-  .bar button[aria-expanded='true'] { background: var(--hover) }
-  .sheet, .prompts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line) } .sheet { background: var(--side) } .sheet select { width: 220px } .sheet input { flex: 1 1 220px; width: auto }
+  .prompts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line) }
   .prompts { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-block: 6px } .prompts button { flex: none; min-height: 28px; padding: 0 10px; font-size: 13px }
   .empty { margin: auto; padding: 32px; justify-items: center; text-align: center } .empty h2 { font-size: 20px }
   @media (max-width: 760px) { .work, .work.narrow { grid-template-columns: 56px minmax(0, 1fr) } aside > input, .filters, .asking, .who, .quota, footer { display: none } nav { padding: 6px 4px } nav a { justify-content: center } }

@@ -7,5 +7,9 @@
 - Broadcast ke kelompok tertentu, dengan sampai lima lampiran.
 - Bisa memakai beberapa asisten, masing-masing untuk keperluannya sendiri.
 - Kuota semua akun dibaca sendiri di latar.
-- Ikon Chrome tidak lagi berkedip di taskbar saat akun dicek di latar.
-- Tidak ada lagi kotak hitam saat berpindah akun.
+- Pekerjaan latar berjalan di Chrome terpisah yang tidak pernah tampil: tidak ada lagi kotak hitam di atas Muse, ikon berkedip di taskbar, atau ketikan yang terpotong.
+- Data yang diminta asisten hanya tampil sebagai satu baris kecil di chat, dan tidak mengganggu yang sedang Anda ketik.
+- Chat asisten ikut ke belakang saat Anda pindah ke program lain.
+- Menu Browser: buka situs apa pun di dalam program, dengan tab dan login yang tersimpan. Asisten bisa membaca halaman yang sedang dibuka.
+- Chat asisten dibuka dari ikon yang bisa digeser, lengkap dengan pilihan asistennya.
+- Bar atas halaman Muse lebih ringkas, dan impor cookie pindah ke Pengaturan.

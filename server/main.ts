@@ -8,10 +8,11 @@ import { openInUsersBrowser } from './browser.ts'
 import { Chrome, sleep } from './chrome.ts'
 import { encodeCookies, inSite, nameFromFile, parseCookies, serveSite, type Parsed } from './cookies.ts'
 import { Manager } from './manager.ts'
-import { guardPage, openPage, restPage } from './pages.ts'
+import { guardPage, webPage, openPage, restPage } from './pages.ts'
 import { Store } from './store.ts'
 import { Screens, size } from './screen.ts'
 import { spot, Stage } from './stage.ts'
+import { Web } from './web.ts'
 import { Vault } from './vault.ts'
 import { Batches, splitPrompts } from './batch.ts'
 import { lock, unlock } from './backup.ts'
@@ -53,7 +54,9 @@ const releases = process.env.MM_RELEASES ?? (process.env.MM_DATA ? '' : undefine
 const updater = new Updater(ROOT, DATA, releases)
 const shelf = new Shelf(store, () => manager.onChange())
 const screens = new Screens(manager, join(DATA, 'unggah'))
-const stage = new Stage(manager)
+const web = new Web(manager, HOME)
+assistants.web = web
+const stage = new Stage(manager, () => web.screen())
 // Pictures cost far more than the real thing, so not both at a time.
 screens.shownElsewhere = () => !!manager.panelTab()
 const bring = (id: string) => { for (const l of listeners) l.write(`event: go\ndata: ${id}\n\n`) }
@@ -64,10 +67,10 @@ const listeners = new Set<ServerResponse>()
 let memory: Snapshot['memory'] = null
 
 const snapshot = (): Snapshot => ({
-  accounts: manager.view(), assistants: assistants.view(), update: updater.state, files: files.list, settings: store.settings, log: store.log.slice(-200), broadcast: tasks.broadcast, waiting: tasks.waiting, watch: manager.watchInfo(),
+  accounts: manager.view(), assistants: assistants.view(), update: updater.state, web: web.view(), files: files.list, settings: store.settings, log: store.log.slice(-200), broadcast: tasks.broadcast, waiting: tasks.waiting, watch: manager.watchInfo(),
   collecting: manager.collecting,
   revs: { groups: groups.rev, batch: batches.rev, library: shelf.rev },
-  chrome: { running: chrome.running, name: chrome.name, version: chrome.version }, memory,
+  chrome: { running: chrome.alive, name: chrome.name, version: chrome.version }, memory,
 })
 
 let queued = false
@@ -80,17 +83,16 @@ function push() {
     for (const l of listeners) l.write(line)
   }, 120)
 }
-updater.onChange = push
+updater.onChange = web.onChange = push
 const forward = manager.onChange
-manager.onChange = () => { forward(); push() }
+manager.onChange = () => { forward(); web.sync(); push() }
 
 /** Asked for only while the panel is open, since listing processes is not free. */
 async function measureMemory() {
-  if (!chrome.running) { memory = null; return }
+  if (!chrome.alive) { memory = null; return }
   if (!listeners.size) return
   try {
-    const { processInfo } = await chrome.send('SystemInfo.getProcessInfo') as { processInfo: { id: number }[] }
-    const ours = new Set(processInfo.map((p) => p.id))
+    const ours = new Set(await chrome.processes())
     const image = chrome.name === 'Microsoft Edge' ? 'msedge.exe' : chrome.name === 'Brave' ? 'brave.exe' : 'chrome.exe'
     const csv = await new Promise<string>((done, fail) =>
       execFile('tasklist', ['/fo', 'csv', '/nh', '/fi', `imagename eq ${image}`], { windowsHide: true }, (e, out) => (e ? fail(e) : done(out))))
@@ -130,6 +132,12 @@ const actions: Record<string, (b: Body) => unknown> = {
   'screen/away': (b) => screens.away(b.id, b.away === true),
   'screen/size': (b) => screens.resize(b.id, size(b.w, b.h, b.s)),
   'screen/place': (b) => stage.place(b.id, spot(b)),
+  'screen/holes': (b) => stage.holes(b.holes, Math.max(0.5, Math.min(5, Number(b.scale) || 1))),
+  'web/go': (b) => web.go(String(b.to ?? ''), b.fresh === true),
+  'web/pick': (b) => web.pick(String(b.id)),
+  'web/close': (b) => web.close(String(b.id)),
+  'web/move': (b) => web.move(String(b.to)),
+  'web/share': (b) => assistants.share(b.id),
   'screen/leave': (b) => stage.leave(b.id),
   'screen/go': (b) => stage.shows(b.id) ? stage.go(b.id, String(b.to)) : screens.go(b.id, String(b.to)),
   'screen/tab': (b) => stage.shows(b.id) ? stage.tab(b.id, String(b.tab), b.close === true) : screens.tab(b.id, String(b.tab), b.close === true),
@@ -304,6 +312,9 @@ const json = (res: ServerResponse, code: number, value: unknown) => send(res, co
 let prepared = () => {}
 const ready = new Promise<void>((done) => { prepared = done })
 
+/** The panel runs its own code and talks to its own server, whatever a name or a page title may contain. */
+const PANEL_ONLY = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+
 async function handle(req: IncomingMessage, res: ServerResponse) {
   // The panel can hand out logins, so only itself may talk to this server: not other sites, not other names for this address.
   const host = req.headers.host ?? ''
@@ -332,7 +343,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
         return json(res, 409, { error: e instanceof Error ? e.message : String(e) })
       }
     }
-    const action = actions[path.slice(5)]
+    const action = Object.hasOwn(actions, path.slice(5)) ? actions[path.slice(5)] : undefined
     if (!action || req.method !== 'POST') return json(res, 404, { error: 'Tidak ada' })
     if (req.headers['x-multi-muse'] !== '1') return json(res, 403, { error: 'Ditolak' })
     try {
@@ -345,6 +356,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   }
   const [, kind, id] = path.split('/')
   const account = id ? store.account(id) : undefined
+  if (path === '/web') return send(res, 200, TYPES['.html'], webPage())
   if (path === '/guard') return send(res, 200, TYPES['.html'], guardPage())
   if (kind === 'open' && account) return send(res, 200, TYPES['.html'], openPage(account.name, account.color))
   if (kind === 'rest' && account) return send(res, 200, TYPES['.html'], restPage(account.id, account.name, account.color))
@@ -355,7 +367,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   }
   const file = PAGES.get(path === '/' ? '/index.html' : path)
   if (!file) return send(res, 404, 'text/plain', 'Tidak ada')
-  send(res, 200, TYPES[extname(path)] ?? TYPES['.html'], file, path.startsWith('/assets/') ? { 'cache-control': 'max-age=31536000, immutable' } : {})
+  send(res, 200, TYPES[extname(path)] ?? TYPES['.html'], file, path.startsWith('/assets/') ? { 'cache-control': 'max-age=31536000, immutable' } : { 'content-security-policy': PANEL_ONLY })
 }
 
 // --- start and stop ---------------------------------------------------------------
@@ -371,7 +383,7 @@ function showPanel() {
 async function quit(again = false) {
   const open = assistants.view().filter((s) => s.open).map((s) => s.account)
   store.save()
-  await chrome.send('Browser.close').catch(() => {})
+  await Promise.all([chrome.send('Browser.close').catch(() => {}), chrome.endBehind()])
   await sleep(500)
   if (again) {
     if (open.length) store.write('buka.json', open)
@@ -421,6 +433,8 @@ server.on('error', async (e: NodeJS.ErrnoException) => {
   await fetch(`${HOME}/api/show`, { method: 'POST', headers: { 'x-multi-muse': '1' } }).catch(() => {})
   process.exit(0)
 })
+// Longer than any pause of the panel's, or a request can meet a connection that is just being closed.
+server.keepAliveTimeout = 120_000
 actions.show = showPanel
 
 server.listen(PORT, 'localhost', async () => {
@@ -428,7 +442,7 @@ server.listen(PORT, 'localhost', async () => {
   await Vault.open(join(DATA, 'kunci')).then((v) => store.lockUp(v)).catch((e: Error) => store.note({ kind: 'error', text: `${e.message}. Login disimpan tanpa kunci` }))
   await manager.startProxies().catch((e: Error) => store.note({ kind: 'error', text: e.message }))
   const running = await chrome.join()
-  if (running) await manager.rejoin()
+  if (running) { await manager.rejoin(); await web.rejoin() }
   if (running) showPanel()
   prepared()
   if (!running) await manager.collect().catch((e: Error) => store.note({ kind: 'error', text: e.message }))
@@ -443,11 +457,11 @@ server.listen(PORT, 'localhost', async () => {
   // With every window closed there is nothing left to do.
   let gone = 0
   setInterval(() => {
-    gone = chrome.running || listeners.size || tasks.broadcast?.running || batches.job?.running || groups.list.some((g) => g.running) ? 0 : gone + 1
+    gone = chrome.alive || listeners.size || tasks.broadcast?.running || batches.job?.running || groups.list.some((g) => g.running) ? 0 : gone + 1
     if (gone >= 12) process.exit(0)
   }, 5000)
 })
 // So that a stop can be explained afterwards.
-process.on('uncaughtException', (e) => { store.note({ kind: 'error', text: 'Program berhenti karena kesalahan', detail: String(e.stack ?? e).slice(0, 600) }); store.save(); process.exit(1) })
+process.on('uncaughtException', (e) => { console.error(e); store.note({ kind: 'error', text: 'Program berhenti karena kesalahan', detail: String(e.stack ?? e).slice(0, 600) }); store.save(); process.exit(1) })
 for (const signal of ['SIGHUP', 'SIGINT', 'SIGBREAK'] as const) process.on(signal, () => { store.note({ kind: 'info', text: 'Program dihentikan dari luar' }); store.save(); process.exit(0) })
 process.on('unhandledRejection', (e) => store.note({ kind: 'error', text: e instanceof Error ? e.message : String(e) }))

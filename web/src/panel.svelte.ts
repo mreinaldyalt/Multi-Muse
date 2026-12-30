@@ -35,6 +35,23 @@ function announce(before: Snapshot, now: Snapshot) {
   }
 }
 
+/** Whatever is marked `data-over` stays visible above the Muse laid into the panel: that window is left open there. */
+let sent = '', sending = false
+export function reveal(again = false) {
+  if (!app) return
+  requestAnimationFrame(async () => {
+    if (sending) return void setTimeout(reveal, 15)
+    // A pixel inside its edge, so nothing of the page behind it shows around it.
+    const holes = [...document.querySelectorAll<HTMLElement>('[data-over]')].map((e) => { const r = e.getBoundingClientRect(); return [r.x + .7, r.y + .7, r.width - 1.4, r.height - 1.4, Number(e.dataset.over)] })
+    const now = JSON.stringify({ holes, scale: devicePixelRatio })
+    if (now === sent && !again) return
+    sent = now
+    sending = true
+    try { await fetch('/api/screen/holes', { method: 'POST', headers: { 'x-multi-muse': '1' }, body: now }) } catch { sent = '' }
+    sending = false
+  })
+}
+
 /** Brings an account's Muse up in the panel. */
 export const show = (id: string) => { location.hash = 'muse/' + id }
 

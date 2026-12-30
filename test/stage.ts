@@ -111,7 +111,9 @@ try {
   const page = [...chrome.targets.values()].filter((t) => t.url === `http://127.0.0.1:${SITE}/`).length
   for (const t of chrome.targets.values()) if (t.url === `http://127.0.0.1:${SITE}/`) await js(t.targetId, `document.querySelector('textarea').value='belum dikirim'`)
   const reading = call('account/usage', { id: one }).catch(() => {})
-  await until('kuota dibaca di halaman lain', () => [...chrome.targets.values()].filter((t) => t.url === `http://127.0.0.1:${SITE}/`).length > page)
+  const behind = new Chrome(join(data, 'chrome-latar'))
+  await until('kuota dibaca di Chrome yang tidak tampil', async () => (behind.running || await behind.join()) && [...behind.targets.values()].some((t) => t.url === `http://127.0.0.1:${SITE}/`))
+  assert.equal([...chrome.targets.values()].filter((t) => t.url === `http://127.0.0.1:${SITE}/`).length, page, 'tidak ada halaman baru di Chrome yang dilihat pengguna')
   await sleep(3500)
   assert.ok(await fits('Halo satu'), 'yang terlihat tidak berubah')
   assert.equal(windows!().length, 2)
@@ -146,6 +148,50 @@ try {
   await until('halaman lain bebas dari Muse', () => windows!().length === 1)
   await js(panel(), `location.hash='muse/${one}'`)
   await until('Muse kembali di panel', async () => await placed() && windows!().length === 2)
+
+  // The chat button lies over Muse: that window is open there, and a click reaches the button.
+  await call('assistant/save', { id: two })
+  await until('tombol chat tampil di atas Muse', () => js(panel(), `!!document.querySelector('.ball')`))
+  await sleep(600)
+  const under = async () => {
+    const [x, y] = JSON.parse(await js(panel(), `(()=>{const r=document.querySelector('.ball').getBoundingClientRect();return JSON.stringify([(r.x+r.width/2)*devicePixelRatio,(r.y+r.height/2)*devicePixelRatio])})()`)) as number[]
+    const [w, h] = JSON.parse(await js(panel(), 'JSON.stringify([innerWidth*devicePixelRatio,innerHeight*devicePixelRatio])')) as number[], p = windows!().find((v) => v.title === 'Multi Muse')!, side = Math.floor((p.w - w) / 2)
+    return execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type 'using System;using System.Text;using System.Runtime.InteropServices;public class U{public struct P{public int x,y;}[DllImport("user32")]public static extern IntPtr WindowFromPoint(P p);[DllImport("user32")]public static extern IntPtr GetAncestor(IntPtr h,uint f);[DllImport("user32")]public static extern bool SetProcessDPIAware();[DllImport("user32",CharSet=CharSet.Unicode)]public static extern int GetWindowText(IntPtr h,StringBuilder s,int n);public static string T(int x,int y){SetProcessDPIAware();P p;p.x=x;p.y=y;var s=new StringBuilder(99);GetWindowText(GetAncestor(WindowFromPoint(p),2),s,99);return s.ToString();}}'; [U]::T(${Math.round(p.x + side + x)},${Math.round(p.y + p.h - side - h + y)})`]).toString().trim()
+  }
+  assert.equal(await under(), 'Multi Muse', 'tombolnya yang kena klik, bukan Muse')
+  const drag = async (dx: number, dy: number) => {
+    const [x, y] = JSON.parse(await js(panel(), `(()=>{const r=document.querySelector('.ball').getBoundingClientRect();return JSON.stringify([r.x+26,r.y+26])})()`)) as number[]
+    const mouse = (type: string, x: number, y: number) => chrome.page(panel(), 'Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: 1, clickCount: 1 })
+    await mouse('mousePressed', x, y)
+    for (let i = 1; i <= 8; i++) await mouse('mouseMoved', x + (dx * i) / 8, y + (dy * i) / 8)
+    await mouse('mouseReleased', x + dx, y + dy)
+    return [x, y]
+  }
+  const [bx, by] = await drag(-140, -90)
+  await sleep(500)
+  const [ax, ay] = JSON.parse(await js(panel(), `(()=>{const r=document.querySelector('.ball').getBoundingClientRect();return JSON.stringify([r.x+26,r.y+26])})()`)) as number[]
+  assert.ok(Math.abs(ax - bx + 140) < 3 && Math.abs(ay - by + 90) < 3, 'ikut digeser')
+  assert.equal(await under(), 'Multi Muse', 'lubangnya ikut pindah')
+  assert.ok(!(await js(panel(), `!!document.querySelector('ul[data-over]')`)), 'menggeser bukan mengklik')
+  console.log('ok  tombol chat bisa digeser di atas Muse')
+  await js(panel(), `document.querySelector('.ball').click()`)
+  await until('chat asisten terbuka dan tombolnya hilang', () => js(panel(), `!document.querySelector('.ball')`))
+  for (const t of [...chrome.targets.values()]) if (t.url.startsWith(`http://127.0.0.1:${SITE}/`) && (await js(t.targetId, 'outerWidth')) < 500 && (await js(t.targetId, 'document.title')) !== '') if ((await js(t.targetId, 'document.querySelector("h1")?.innerText')) === 'Halo dua') await chrome.send('Target.closeTarget', { targetId: t.targetId })
+  await until('tombolnya kembali setelah chat ditutup', () => js(panel(), `!!document.querySelector('.ball')`))
+
+  await js(panel(), `location.hash='browser'`)
+  await until('Browser kosong, tanpa Muse', () => windows!().length === 1)
+  await call('web/go', { to: `127.0.0.1:${SITE}/lain` })
+  await until('situs tampil di Browser', async () => await placed() && windows!().some((w) => w.title.startsWith('Halaman lain')))
+  assert.equal(windows!().length, 2, JSON.stringify(windows!()))
+  await call('web/go', { to: `127.0.0.1:${SITE}/lain?dua`, fresh: true })
+  await until('tab kedua', () => js(panel(), `document.querySelectorAll('.tabs span').length === 2 && document.querySelectorAll('.tabs span')[1].className.includes('on')`))
+  await sleep(1200)
+  assert.equal(windows!().length, 2, 'tab baru tidak membuat jendela baru: ' + JSON.stringify(windows!()))
+  await js(panel(), `document.querySelectorAll('.tabs [aria-label^=Tutup]')[1].click()`)
+  await until('tab ditutup, yang pertama kembali', async () => await js(panel(), `document.querySelectorAll('.tabs span').length === 1`) && windows!().some((w) => w.title.startsWith('Halaman lain')))
+  await js(panel(), `location.hash='muse/${one}'`)
+  await until('kembali ke Muse dari Browser', () => fits('Halo satu'), 10)
 
   await chrome.send('Target.closeTarget', { targetId: panel() })
   await until('panel ditutup, tidak ada jendela tersisa', () => windows!().length === 0)

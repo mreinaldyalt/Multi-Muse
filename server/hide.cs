@@ -25,6 +25,9 @@ static class Hide {
   [DllImport("user32")] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int w, int h, uint flags);
   [DllImport("user32")] static extern int SetWindowRgn(IntPtr window, IntPtr region, bool draw);
   [DllImport("gdi32")] static extern IntPtr CreateRectRgn(int l, int t, int r, int b);
+  [DllImport("gdi32")] static extern IntPtr CreateRoundRectRgn(int l, int t, int r, int b, int w, int h);
+  [DllImport("gdi32")] static extern int CombineRgn(IntPtr to, IntPtr a, IntPtr b, int how);
+  [DllImport("gdi32")] static extern bool DeleteObject(IntPtr what);
   [DllImport("user32", EntryPoint = "SetWindowLongPtrW")] static extern IntPtr SetLong(IntPtr window, int what, IntPtr value);
   [DllImport("user32", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr GetLong(IntPtr window, int what);
   [DllImport("user32")] static extern bool SetProcessDpiAwarenessContext(IntPtr value);
@@ -58,8 +61,9 @@ static class Hide {
   static int[] place; // in the panel's page: left, top, width, height; size of that page; then of Muse's own window the border and what is above its page
   static bool keys;
 
-  /** Until when a new window is taken to be one for work, and those treated so without being known yet. */
-  static int expected = Environment.TickCount - 1;
+  /** How many windows for work are about to come and until when, and those treated so without being known yet. */
+  static int expected = Environment.TickCount - 1, coming, openly;
+  static bool Awaited() { if (expected - Environment.TickCount < 0) coming = 0; return coming > 0; }
   static readonly HashSet<IntPtr> guessed = new HashSet<IntPtr>();
   [StructLayout(LayoutKind.Sequential)] struct Input { public int size; public uint at; }
   [DllImport("user32")] static extern bool GetLastInputInfo(ref Input last);
@@ -67,7 +71,7 @@ static class Hide {
 
   /** Just made and not in view yet. Hidden only once it shows, it would flash on the taskbar each time. */
   static void Made(IntPtr window) {
-    if (expected - Environment.TickCount < 0 || GetAncestor(window, 2) != window) return;
+    if (!Awaited() || GetAncestor(window, 2) != window) return;
     var name = new StringBuilder(64);
     GetClassName(window, name, 64);
     if (!name.ToString().StartsWith("Chrome_WidgetWin_")) return;
@@ -92,10 +96,25 @@ static class Hide {
     SetWindowPos(shown, IntPtr.Zero, left + place[0] - place[6], top + place[1] - place[7], place[2] + 2 * place[6], place[3] + place[7] + place[6], 0x10);
   }
 
+  /** Where the panel shows through, five numbers each: left, top, width, height and corner in its page. Clicks go there too. */
+  static int[] holes = new int[0];
+  static string asCut = "";
+
   /** A window that was hidden or has just grown is black until Chrome draws it, so that part is cut off until then. */
   static void Cut(int w, int h) {
     openW = w; openH = h;
-    SetWindowRgn(shown, CreateRectRgn(place[6], place[7], place[6] + w, place[7] + h), true);
+    // The same again would only make it draw itself once more.
+    var now = shown + " " + w + " " + h + " " + place[0] + " " + place[1] + " " + place[6] + " " + place[7] + " " + string.Join(",", Array.ConvertAll(holes, x => x.ToString()));
+    if (now == asCut) return;
+    asCut = now;
+    var seen = CreateRectRgn(place[6], place[7], place[6] + w, place[7] + h);
+    for (int i = 0; i + 4 < holes.Length; i += 5) {
+      int x = holes[i] - place[0] + place[6], y = holes[i + 1] - place[1] + place[7];
+      var hole = CreateRoundRectRgn(x, y, x + holes[i + 2] + 1, y + holes[i + 3] + 1, 2 * holes[i + 4], 2 * holes[i + 4]);
+      CombineRgn(seen, seen, hole, 4);
+      DeleteObject(hole);
+    }
+    SetWindowRgn(shown, seen, true);
   }
 
   static void Away(IntPtr window) {
@@ -106,7 +125,12 @@ static class Hide {
   static void Obey(string order) {
     var w = order.Split(' ');
     IntPtr window;
-    if (w[0] == "expect") { expected = Environment.TickCount + 2500; Say("expecting " + w[1]); return; }
+    if (w[0] == "expect") { if (!Awaited()) openly = 0; coming++; if (w.Length > 2) openly++; expected = Environment.TickCount + 8000; Say("expecting " + w[1]); return; }
+    if (w[0] == "holes") {
+      holes = w.Length > 1 && w[1] != "" ? Array.ConvertAll(w[1].Split(','), int.Parse) : new int[0];
+      if (shown != IntPtr.Zero) Cut(openW, openH);
+      return;
+    }
     if (w[0] == "idle") {
       var last = new Input(); last.size = Marshal.SizeOf(last);
       Say("idle " + w[1] + " " + (GetLastInputInfo(ref last) ? (uint)Environment.TickCount - last.at : 0));
@@ -141,6 +165,22 @@ static class Hide {
       if (shown != IntPtr.Zero) { window = shown; shown = IntPtr.Zero; Away(window); }
     }
     Keys(GetForegroundWindow());
+  }
+
+  static readonly HashSet<IntPtr> floats = new HashSet<IntPtr>();
+  /** The chats of assistants stay above Muse, but go behind with it once the user is in another program. */
+  static void Float(IntPtr front) {
+    if (front == IntPtr.Zero) return;
+    uint process;
+    GetWindowThreadProcessId(front, out process);
+    bool above = (GetLong(front, -20).ToInt64() & 8) != 0;
+    foreach (var f in floats) {
+      if (IsIconic(f)) continue;
+      bool top = (GetLong(f, -20).ToInt64() & 8) != 0;
+      if (process == chrome) { if (!top) SetWindowPos(f, new IntPtr(-1), 0, 0, 0, 0, 0x13); }
+      // The list Alt+Tab shows is on top of everything itself; what is chosen there comes right after it.
+      else if (top && !above) { SetWindowPos(f, new IntPtr(-2), 0, 0, 0, 0, 0x13); SetWindowPos(f, front, 0, 0, 0, 0, 0x13); }
+    }
   }
 
   /** Alt+1 to Alt+9 change accounts, also while the typing goes to Muse; only as long as one of the two is in front. */
@@ -197,7 +237,9 @@ static class Hide {
     if (window == shown || window == leaving) return;
     if (!ours.Contains(window)) {
       if (!IsWindowVisible(window)) return;
-      if (!IsIconic(window)) Unmade(window);
+      // One that comes up in full, and is still wanted out of sight.
+      bool full = !IsIconic(window) && openly > 0 && Awaited() && guessed.Contains(window) && (GetLong(window, -16).ToInt64() & 0xC00000L) != 0;
+      if (!IsIconic(window) && !full) Unmade(window);
       var text = new StringBuilder(256);
       GetClassName(window, text, 256);
       if (!text.ToString().StartsWith("Chrome_WidgetWin_")) return;
@@ -205,19 +247,24 @@ static class Hide {
       GetWindowText(window, text, 256);
       string title = text.ToString();
       if (Starts(title, "mf:")) {
-        // Stays above the panel, and can still be moved and minimised.
-        SetWindowPos(window, new IntPtr(-1), 0, 0, 0, 0, 0x13);
+        // Above the panel while that is in use, and can still be moved and minimised.
+        floats.Add(window);
+        Float(GetForegroundWindow());
         Say("floated " + title.Substring(3).Split(' ')[0]);
         return;
       }
       if (title == "Multi Muse") { panel = window; return; }
       // Named by the program: ours, however late it is noticed.
       bool called = Starts(title, "mm:");
-      if (!called && !IsIconic(window)) return;
-      bool work = called || Starts(title, "Penjaga Multi Muse") || (Starts(title, "localhost:") && title.Contains("/guard"))
+      if (!called && !IsIconic(window) && !full) return;
+      // Shown before it could be kept off the taskbar: put away at once, its name comes later.
+      bool awaited = Awaited() && Environment.TickCount - born[window] < 3000;
+      bool work = called || awaited || Starts(title, "Penjaga Multi Muse") || (Starts(title, "localhost:") && title.Contains("/guard"))
         || (Environment.TickCount - born[window] < 3000 && Starts(title, "about:blank"));
       if (!work) return;
       ours.Add(window);
+      if (coming > 0) coming--;
+      if (full) openly--;
       guessed.Remove(window);
       Born();
     }
@@ -234,6 +281,8 @@ static class Hide {
   static int Main(string[] args) {
     SetProcessDpiAwarenessContext(new IntPtr(-4));
     chrome = uint.Parse(args[0]);
+    // A few moments of work now and then, and each one late is a flash the user sees.
+    try { Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.High; } catch (System.ComponentModel.Win32Exception) { }
     bool first;
     var only = new Mutex(true, "MultiMuse-" + chrome, out first);
     if (!first) try { if (!only.WaitOne(4000)) return 0; } catch (AbandonedMutexException) { }
@@ -243,12 +292,12 @@ static class Hide {
       if (what == 0x8000) Made(window);
       else if (what == 0x8001) {
         guessed.Remove(window);
-        born.Remove(window); ours.Remove(window);
+        born.Remove(window); ours.Remove(window); floats.Remove(window);
         if (window == panel) { panel = IntPtr.Zero; shown = IntPtr.Zero; leaving = IntPtr.Zero; }
         if (window == shown) shown = IntPtr.Zero;
         if (window == leaving) leaving = IntPtr.Zero;
         foreach (var n in new List<string>(named.Keys)) if (named[n] == window) named.Remove(n);
-      } else if (what == 3) { Front(window); Keys(window); }
+      } else if (what == 3) { Front(window); Keys(window); Float(window); }
       else Look(window);
     };
     SetWinEventHook(0x8000, 0x8002, IntPtr.Zero, seen, chrome, 0, 0);

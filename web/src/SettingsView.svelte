@@ -1,7 +1,7 @@
 <script lang="ts">
   import { ask, csv, save, saveCookies, say, when, type Settings, type Snapshot } from './panel.svelte.ts'
 
-  let { data }: { data: Snapshot } = $props()
+  let { data, onimport }: { data: Snapshot; onimport: () => void } = $props()
   const PACES: [Settings['pace'], string, string][] = [
     ['fast', 'Cepat', 'Akun dicek bergiliran tanpa jeda. Paling cepat, prosesor paling sibuk'],
     ['balanced', 'Seimbang', 'Bergiliran. Setelah dicek, tiap akun istirahat minimal 90 detik'],
@@ -60,11 +60,12 @@
   <div class="row"><label for="lanjut"><b>Lanjutkan auto approve saat program dijalankan</b><small>Berjalan di latar tanpa membuka jendela akun</small></label>
     <input id="lanjut" class="switch" type="checkbox" role="switch" checked={data.settings.resume} onchange={(e) => set({ resume: e.currentTarget.checked })} /></div>
   <div class="row"><label for="kuota"><b>Perbarui kuota</b><small>Di latar, satu akun setiap kali. Akun yang baru dipakai diperbarui setelah 30 menit</small></label>
-    <span class="pair"><button onclick={history}>Riwayat CSV</button><select id="kuota" value={data.settings.quotaEvery} onchange={(e) => set({ quotaEvery: Number(e.currentTarget.value) })}><option value={0}>Tidak</option><option value={6}>Setiap 6 jam</option><option value={12}>Setiap 12 jam</option><option value={24}>Setiap hari</option></select></span></div>
+    <span class="pair both"><button onclick={history}>Riwayat CSV</button><select id="kuota" value={data.settings.quotaEvery} onchange={(e) => set({ quotaEvery: Number(e.currentTarget.value) })}><option value={0}>Tidak</option><option value={6}>Setiap 6 jam</option><option value={12}>Setiap 12 jam</option><option value={24}>Setiap hari</option></select></span></div>
   <div class="row"><label for="notif"><b>Notifikasi Windows</b><small>Saat akun menunggu izin Anda atau diminta login lagi. Panel ini harus tetap terbuka</small></label>
     <input id="notif" class="switch" type="checkbox" role="switch" checked={notify} onchange={(e) => toggle(e.currentTarget.checked)} /></div>
   <div class="row"><label for="tema"><b>Tampilan</b></label>
     <select id="tema" value={data.settings.theme} onchange={(e) => set({ theme: e.currentTarget.value as Settings['theme'] })}><option value="system">Ikuti Windows</option><option value="light">Terang</option><option value="dark">Gelap</option></select></div>
+  <div class="row"><span><b>Impor cookie</b><small>Dari KKCM atau berkas cookie lain. Bisa juga dijatuhkan ke jendela ini</small></span><button onclick={onimport}>Pilih berkas</button></div>
   <div class="row"><span><b>Ekspor cookie untuk KKCM</b><small>Semua akun dalam satu berkas tanpa kata sandi</small></span>
     <button disabled={!data.accounts.length} onclick={() => saveCookies(data.accounts.map((a) => a.id), 'semua akun')}>Ekspor semua</button></div>
   <div class="row"><span><b>Cadangan berkata sandi</b><small>Akun, login, proxy, diskusi, dan skill. Tanpa kata sandinya berkas ini tidak bisa dibuka lagi</small></span></div>
@@ -76,7 +77,10 @@
     {#if u.phase === 'ready'}<button class="main" onclick={restart}>{blocked ? 'Tetap mulai ulang' : 'Mulai ulang'}</button>{:else}<button disabled={u.phase === 'checking' || u.phase === 'downloading'} onclick={() => ask('update/look')}>{u.phase === 'available' ? 'Unduh' : 'Cek pembaruan'}</button>{/if}</div>
   {#each UPDATES as [key, label, hint]}<div class="row"><label for={key}><b>{label}</b><small>{hint}</small></label><input id={key} class="switch" type="checkbox" role="switch" checked={data.settings[key]} onchange={(e) => set({ [key]: e.currentTarget.checked })} /></div>{/each}
   <div class="row"><span><b>Matikan program</b><small>Menutup semua jendela Muse. Login tetap tersimpan</small></span><button onclick={() => ask('quit')}>Matikan</button></div>
-  <p class="about">Multi Muse dibuat dan dimiliki oleh <button class="link" onclick={() => ask('credit')}>@reinaldyalaratte</button>. Gratis, dilarang diperjualbelikan.</p>
+  <div class="about"><b>© 2026 <button class="link" onclick={() => ask('credit')}>@reinaldyalaratte</button>, pembuat dan pemilik Multi Muse</b>
+    <p>Lisensi <b>CC BY-NC-SA 4.0</b> (Creative Commons Atribusi, NonKomersial, BerbagiSerupa).</p>
+    <ul><li>Boleh dipakai, disalin, dan dibagikan gratis.</li><li>Dilarang untuk tujuan komersial: tidak boleh dijual, disewakan, dibundel di paket atau jasa berbayar, atau dimintai biaya pemasangan.</li><li>Kredit ke @reinaldyalaratte wajib dicantumkan dan tidak boleh dihapus.</li><li>Versi yang diubah harus menyebutkan perubahannya dan memakai lisensi yang sama.</li></ul>
+    <p class="soft">Diberikan apa adanya tanpa jaminan. Tidak terkait dengan Meta. Izin komersial: Instagram @reinaldyalaratte. Teks lengkapnya ada di berkas LICENSE.</p></div>
 </section>
 
 <style>
@@ -89,7 +93,9 @@
   b { font-weight: 600 } small { display: block; font-size: 13px; color: var(--soft) }
   select { width: 180px; flex: none } .switch, button { flex: none }
   .pair, .vault { display: flex; flex-wrap: wrap; align-items: center; gap: 8px } .vault { padding-bottom: 16px } .vault input[type='password'] { width: 260px }
+  .both { flex: none; flex-wrap: nowrap }
   .open { text-decoration: underline; text-underline-offset: 3px; cursor: pointer; padding: 0 6px } .open:focus-within { outline: 2px solid var(--ink) } .open input { position: absolute; width: 1px; height: 1px; opacity: 0 }
   h2 { margin: 30px 0 8px } .link { display: inline; min-height: 0; padding: 0; border: 0; background: none !important; text-decoration: underline; text-underline-offset: 3px; font-weight: 600 }
+  .about p { margin-top: 6px } .about ul { margin: 6px 0; padding-left: 18px } .about li { margin: 3px 0 }
   .about { padding-top: 14px; border-top: 1px solid var(--line); font-size: 13px }
 </style>

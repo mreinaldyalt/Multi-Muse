@@ -2,7 +2,7 @@
   "name": "multi-muse",
   "version": "1.1.0",
   "author": "@reinaldyalaratte (https://instagram.com/reinaldyalaratte)",
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "CC-BY-NC-SA-4.0",
   "private": true,
   "type": "module",
   "engines": {

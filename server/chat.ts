@@ -130,7 +130,7 @@ export function converse(m: Manager, id: string, text: string, stopped: () => bo
       await sleep(1800)
       if (stopped()) return { state: 'cancelled', reason: 'Dihentikan. Pesannya sudah terkirim' }
       if (live.leave) return { state: 'failed', reason: 'Akun dibuka di jendela sebelum balasannya selesai' }
-      if (!m.chrome.running) return { state: 'unsure', reason: 'Chrome tertutup sebelum balasannya selesai' }
+      if (!m.chrome.alive) return { state: 'unsure', reason: 'Chrome tertutup sebelum balasannya selesai' }
       const page = await m.attend(id, live)
       if (page?.login === 'out' || page?.login === 'blocked') return { state: 'failed', reason: 'Akun keluar dari login' }
       const now = await read(m, live, needle)

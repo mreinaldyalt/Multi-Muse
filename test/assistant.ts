@@ -30,12 +30,19 @@ f.onchange=()=>{chip.textContent=f.files[0].name};document.forms[0].onsubmit=e=>
 
 const data = mkdtempSync(join(tmpdir(), 'mm-asisten-'))
 mkdirSync(join(data, 'import'), { recursive: true })
-const program = spawn(process.execPath, ['server/main.ts'], { env: { ...process.env, MM_DATA: data, MM_PORT: String(PORT), MM_PANEL: '0', MM_MUSE: `http://127.0.0.1:${SITE}/` }, stdio: 'inherit' })
+const program = spawn(process.execPath, ['server/main.ts'], { env: { ...process.env, MM_DATA: data, MM_PORT: String(PORT), MM_PANEL: '0', MM_FLAGS: `--host-resolver-rules=MAP contoh.test:80 127.0.0.1:${SITE}`, MM_MUSE: `http://127.0.0.1:${SITE}/` }, stdio: 'inherit' })
 const call = async (action: string, body: object = {}) => {
   const r = await fetch(`${HOME}/api/${action}`, { method: 'POST', headers: { 'x-multi-muse': '1' }, body: JSON.stringify(body) })
   const answer = await r.json() as any
   if (!r.ok) throw new Error(`${action}: ${answer.error}`)
   return answer
+}
+const state = async () => {
+  const r = await fetch(`${HOME}/api/events`, { headers: { 'sec-fetch-site': 'same-origin' } }), reader = r.body!.getReader()
+  let text = ''
+  while (!text.includes('\n\n')) text += new TextDecoder().decode((await reader.read()).value)
+  await reader.cancel()
+  return JSON.parse(text.slice(6)) as any
 }
 const until = async (what: string, look: () => any, limit = 40) => {
   const from = Date.now()
@@ -70,6 +77,7 @@ try {
   assert.ok(bounds.width < 500 && bounds.windowState === 'normal', JSON.stringify(bounds))
   await until('aturan dikirim sekali', () => sent.some((s) => s.who === 'Bos' && s.text.includes('MM> chat')))
   const say = (text: string) => chrome.page(first, 'Runtime.evaluate', { expression: `document.querySelector('textarea').value=${JSON.stringify(text)};document.forms[0].requestSubmit()` })
+  const look = async (e: string) => (await chrome.page(first, 'Runtime.evaluate', { expression: e, returnByValue: true, awaitPromise: true })).result?.value
   await sleep(9000)
   assert.equal(sent.filter((s) => s.who !== 'Bos').length, 0, 'perintah lama tidak dijalankan')
 
@@ -98,12 +106,30 @@ try {
     return s.accounts.some((a: any) => a.name === 'Baru') && s.accounts.find((a: any) => a.name === 'Uji3').autoApprove
   })
 
+    // What the user is writing is waited for, never touched.
+    await say('ujar: Oke.;;MM> browser http://contoh.test/halaman')
+    await until('halaman dibuka di Browser', async () => (await state()).web.tabs.length === 1)
+    await look(`document.querySelector('textarea').value='tulisan saya'`)
+    await sleep(6000)
+    assert.equal(sent.some((s) => s.text.includes('halaman browser')), false)
+    assert.equal(await look(`document.querySelector('textarea').value`), 'tulisan saya')
+    await look(`document.querySelector('textarea').value=''`)
+    const read = await until('isi halaman sampai ke asisten, dengan gambarnya', () => sent.find((s) => s.who === 'Bos' && s.text.startsWith('Dari Multi Muse, halaman browser')))
+    assert.match(read.text, /contoh\.test\/halaman/)
+    assert.match(read.file, /halaman-browser/)
+    await call('web/go', { to: `http://127.0.0.1:${SITE}/` })
+    await sleep(2500)
+    await say('ujar: Oke.;;MM> browser')
+    await until('halaman di komputer sendiri tidak dibagikan', () => sent.some((s) => s.who === 'Bos' && s.text.includes('jaringan sendiri tidak dibagikan')))
   } else {
   await say('ujar: MM> bantuan')
   await until('bantuan hanya saat diminta', () => sent.some((s) => s.who === 'Bos' && s.text.startsWith('Dari Multi Muse, bantuan')))
   assert.ok(!sent[0].text.includes('Uji1') && sent[0].text.length < 1100, 'pesan awal pendek, tanpa nama akun')
   await say('ujar: Kucek dulu.;;MM> daftar')
   const list = await until('daftar akun per kelompok', () => sent.find((s) => s.who === 'Bos' && s.text.startsWith('Dari Multi Muse, daftar')))
+  await until('pesan dari program hanya sebaris kecil', async () => await look(`[...document.querySelectorAll('[data-message-author-role=user]')].filter(d=>/^Dari Multi Muse|^Kamu bisa/.test(d.textContent)).every(d=>d.offsetHeight<=24)`), 6)
+  assert.equal(await look(`[...document.querySelectorAll('[data-message-author-role=user]')].filter(d=>!/^Dari Multi Muse|^Kamu bisa/.test(d.textContent)).some(d=>d.hasAttribute('data-mm-quiet'))`), false, 'pesan pengguna tetap utuh')
+  await until('kotak pesan kembali seperti semula', async () => await look(`!document.documentElement.hasAttribute('data-mm-busy')&&!document.querySelector('textarea').value`), 1)
   assert.match(list.text, /Kelompok Kerja: Uji1, Uji2\nKelompok Riset: Uji3, Uji4\nTanpa kelompok: Satu, Uji5/)
   await say('ujar: MM> broadcast grup kerja + promo | Ini promonya;;MM> broadcast Riset | Cari data')
   await until('broadcast per kelompok dengan gambar', () => ['Uji1', 'Uji2'].every((w) => sent.some((s) => s.who === w && s.text === 'Ini promonya' && s.file === 'promo.png')) && ['Uji3', 'Uji4'].every((w) => sent.some((s) => s.who === w && s.text === 'Cari data' && !s.file)), 60)

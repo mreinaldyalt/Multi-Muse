@@ -37,7 +37,7 @@ if (process.argv.includes('--publish')) {
 **Cara pakai:** unduh \`Multi-Muse-${version}.zip\`, ekstrak, lalu buka **Multi Muse.exe**. Butuh Windows 10 atau 11 dan Google Chrome. Berkas \`pembaruan-otomatis\` dipakai program untuk memperbarui dirinya, tidak perlu diunduh.
 
 ---
-Dibuat dan dimiliki oleh [@reinaldyalaratte](https://instagram.com/reinaldyalaratte). Gratis, **dilarang diperjualbelikan**, dan kredit ini dilarang dihapus.
+Dibuat dan dimiliki oleh [@reinaldyalaratte](https://instagram.com/reinaldyalaratte). Lisensi [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/): gratis, **dilarang untuk tujuan komersial**, kredit wajib dicantumkan, dan hasil ubahan harus berlisensi sama.
 `)
   console.log(execFileSync('gh', ['release', 'create', `v${version}`, full, update, '--repo', 'mreinaldyalt/Multi-Muse', '--target', git('rev-parse', 'HEAD'), '--title', `Multi Muse ${version}`, '--notes-file', 'rilis/catatan.md'], { encoding: 'utf8' }))
 }

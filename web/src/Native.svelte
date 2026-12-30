@@ -1,9 +1,8 @@
 <script lang="ts">
-  import { ask, type AccountView } from './panel.svelte.ts'
+  import { ask, reveal, type AccountView } from './panel.svelte.ts'
 
-  /** Keeps a place free; the program lays the account's own Chrome window over it. */
-  let { account: a }: { account: AccountView } = $props()
-  const id = a.id
+  /** Keeps a place free; the program lays the account's own Chrome window over it, or the browser's for 'web'. */
+  let { account: a, id = a?.id ?? '' }: { account?: AccountView; id?: string } = $props()
   let box: HTMLDivElement
   let there = $state(false), problem = $state('')
 
@@ -27,6 +26,7 @@
         const reply = await fetch('/api/screen/place', { method: 'POST', headers: { 'x-multi-muse': '1' }, body: JSON.stringify({ id, ...spot, focus: first && document.hasFocus() }) })
         problem = reply.ok ? '' : (await reply.json()).error
         there = reply.ok
+        if (reply.ok) reveal(true)
         if (reply.ok) { last = JSON.stringify(spot); first = false }
       } catch { there = false }
       busy = false
@@ -39,20 +39,20 @@
     dialogs.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['open'] })
     addEventListener('resize', lay)
     // Closed meanwhile, by memory saving or by hand: asked for again.
-    const check = setInterval(() => { if (problem || (there && a.phase === 'closed')) last = ''; void lay() }, 1500)
+    const check = setInterval(() => { if (problem || (there && a?.phase === 'closed')) last = ''; void lay() }, 1500)
     return () => {
       over = true
       shape.disconnect(); dialogs.disconnect(); clearInterval(check); removeEventListener('resize', lay)
       // The next account covers this one at once, so nothing flashes in between.
-      if (!location.hash.startsWith('#muse') && location.hash) void ask('screen/leave', { id })
+      if (id === 'web' || (!location.hash.startsWith('#muse') && location.hash)) void ask('screen/leave', { id })
     }
   })
 </script>
 
-{#if a.tabs}
+{#if a?.tabs}
   <div class="tabs" role="tablist">{#each a.tabs as t (t.id)}<span><button role="tab" onclick={() => ask('screen/tab', { id, tab: t.id })}>{t.main ? 'Muse' : t.title}</button>{#if !t.main}<button aria-label="Tutup {t.title}" onclick={() => ask('screen/tab', { id, tab: t.id, close: true })}>×</button>{/if}</span>{/each}</div>
 {/if}
-<div class="place" bind:this={box}>{#if !there}<p role="status">{problem || (a.phase === 'opening' || a.measuring ? 'Menyiapkan akun' : 'Membuka Muse')}</p>{/if}</div>
+<div class="place" bind:this={box}>{#if !there}<p role="status">{problem || (!a ? 'Membuka halaman' : a.phase === 'opening' || a.measuring ? 'Menyiapkan akun' : 'Membuka Muse')}</p>{/if}</div>
 
 <style>
   .place { flex: 1; min-height: 0; display: grid; place-content: center; background: var(--side); color: var(--soft) }

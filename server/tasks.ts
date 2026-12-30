@@ -70,7 +70,7 @@ export class Tasks {
   private tried = new Map<string, number>()
   async keepUsage() {
     const every = this.m.store.settings.quotaEvery * 3_600_000, now = Date.now()
-    if (!every || this.checking || this.broadcast?.running || !this.m.chrome.running || freemem() / 1048576 < 700) return
+    if (!every || this.checking || this.broadcast?.running || !this.m.chrome.alive || freemem() / 1048576 < 700) return
     const due = this.m.store.accounts.filter((a) => {
       const live = this.m.live.get(a.id), read = a.usage?.at ?? 0
       if ((a.login !== 'in' && a.login !== 'unknown') || (!live && !this.m.store.session(a.id)) || this.m.measuring.has(a.id)) return false

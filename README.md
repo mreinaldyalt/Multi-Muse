@@ -1,7 +1,7 @@
 # Multi Muse
 
 **Dibuat dan dimiliki oleh [@reinaldyalaratte](https://instagram.com/reinaldyalaratte).**
-**Gratis. Dilarang diperjualbelikan dalam bentuk apa pun, dan kredit ini dilarang dihapus.** Lihat [LICENSE](LICENSE).
+Lisensi **CC BY-NC-SA 4.0**: gratis dipakai dan dibagikan, **dilarang untuk tujuan komersial** (dijual, disewakan, atau masuk paket dan jasa berbayar), kredit ini wajib dicantumkan, dan hasil ubahan harus berlisensi sama. Lihat [LICENSE](LICENSE).
 
 ## Unduh
 
@@ -26,7 +26,7 @@ Program berhenti sendiri setelah jendelanya dan semua jendela Muse ditutup, atau
 ## Memindahkan login dari HP
 
 1. Di KKCM: Status > Sesi > **Ekspor semua**, lalu pindahkan berkasnya ke komputer ini.
-2. Di sini: **Impor cookie**, pilih berkasnya, lalu Impor.
+2. Di sini: **Pengaturan > Impor cookie**, pilih berkasnya, lalu Impor.
 3. Hapus berkasnya setelah selesai. Siapa pun yang memegangnya bisa masuk ke akun Anda.
 
 ## Layar Muse di panel

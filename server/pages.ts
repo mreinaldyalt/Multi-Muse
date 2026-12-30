@@ -8,6 +8,9 @@ p{margin:0;color:light-dark(#62655f,#9b9e97)}b{font-size:22px;font-weight:650}i{
 export const openPage = (name: string, color: string) =>
   page(name, `<main><i style="background:${escape(color)}"></i><b>${escape(name)}</b><p>Membuka Muse</p></main>`)
 
+/** The first moment of the browser in the panel. */
+export const webPage = () => page('Browser', '<main><p>Membuka halaman</p></main>')
+
 /** Keeps Chrome running while accounts are looked at without a window. */
 export const guardPage = () =>
   page('Penjaga Multi Muse', '<main><b>Penjaga Multi Muse</b><p>Biarkan jendela ini diminimize. Auto approve dan broadcast berjalan lewat sini.</p></main>')

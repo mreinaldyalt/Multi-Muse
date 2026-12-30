@@ -11,7 +11,7 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("Multi Muse")]
 [assembly: AssemblyProduct("Multi Muse")]
 [assembly: AssemblyCompany("@reinaldyalaratte")]
-[assembly: AssemblyCopyright("Hak cipta (c) 2026 @reinaldyalaratte. Gratis, dilarang diperjualbelikan.")]
+[assembly: AssemblyCopyright("Hak cipta (c) 2026 @reinaldyalaratte. Lisensi CC BY-NC-SA 4.0, nonkomersial.")]
 [assembly: AssemblyVersion("1.1.0.0")]
 
 static class Launcher {

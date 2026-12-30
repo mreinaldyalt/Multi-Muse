@@ -118,7 +118,7 @@ try {
   await until('Chrome menyala', state, (s) => s.chrome.running)
   await sleep(500)
   const group = async () => ((await call('groups/list')).groups as Group[])[0]
-  const first = JSON.parse(readFileSync(join(data, 'chrome', 'multi-muse.json'), 'utf8')).address
+  const first = JSON.parse(readFileSync(join(data, 'chrome-latar', 'multi-muse.json'), 'utf8')).address
   let now = await until('grup dengan pemimpin selesai', group, (x) => !x.running && x.messages.length > 1, 90)
   assert.deepEqual(now.messages.map((m) => [m.from === one ? 'satu' : m.from === two ? 'dua' : m.from, m.state]), [['user', 'done'], ['satu', 'done'], ['dua', 'done'], ['satu', 'done']])
   assert.match(now.messages[1].text, /^Balasan satu: \d+$/, 'hanya balasan baru, bukan percakapan lama')
@@ -145,7 +145,7 @@ try {
   assert.deepEqual(sent.map((x) => [x.who, x.text, x.file]), [['dua', 'Lihat berkas', 'catatan.txt:isi berkas,harga.txt:isi kedua'], ['dua', 'Yang kedua', '']])
   const chat = await call('account/chat', { id: one })
   assert.match(chat.text, /Pesan lama[\s\S]*Jawaban lama satu/)
-  const addresses = () => JSON.parse(readFileSync(join(data, 'chrome', 'multi-muse.json'), 'utf8')).address
+  const addresses = () => JSON.parse(readFileSync(join(data, 'chrome-latar', 'multi-muse.json'), 'utf8')).address
   assert.equal(addresses(), first, 'Chrome tidak pernah mati selama tes')
   watching = false
   await watcher

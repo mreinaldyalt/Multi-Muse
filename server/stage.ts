@@ -21,13 +21,22 @@ export class Stage {
   private turn = 0
   private around = frame(1022, 1142, 1000, 1000)
 
-  constructor(m: Manager) { this.m = m }
+  private web: () => Promise<Live>
+
+  /** `web` gives the window of the browser, which goes by the name 'web' here. */
+  constructor(m: Manager, web: () => Promise<Live>) { this.m = m; this.web = web }
 
   shows(id: string) { return this.on?.id === id && this.m.live.get(id) === this.on.live }
 
+  /** Leaves what the panel itself has to show on top of Muse open: left, top, width, height and corner, in its pixels. */
+  holes(list: unknown, scale: number) {
+    const all = (Array.isArray(list) ? list : []).slice(0, 6).map((h) => (Array.isArray(h) ? h : []).slice(0, 5).map((v) => Math.round(number(v) * scale))).filter((h) => h.length === 5 && h[2] > 0 && h[3] > 0)
+    void this.m.chrome.window(`holes ${all.flat().join()}`)
+  }
+
   async place(id: string, s: Spot) {
     const turn = ++this.turn, { chrome } = this.m
-    const live = await this.m.openScreen(id)
+    const live = await (id === 'web' ? this.web() : this.m.openScreen(id))
     if (turn !== this.turn) return
     if (!live.space) throw new Error('Akun ini sedang terbuka di jendela Chrome')
     if (this.on?.live !== live) {

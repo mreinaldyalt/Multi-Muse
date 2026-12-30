@@ -18,7 +18,7 @@ const TICK_MS = 3000
 const COLORS = ['#2f6fde', '#c2410c', '#0f8a6a', '#a21caf', '#b7791f', '#475569', '#be123c', '#4d7c0f', '#0e7490']
 
 const script = (name: string) => readFileSync(new URL(`./page/${name}.js`, import.meta.url), 'utf8').replace(/^(\s*\/\/[^\n]*\n)+/, '').trim()
-export const SCRIPTS = { approve: script('approve'), broadcast: script('broadcast'), chat: script('chat'), usage: script('usage_nav'), probe: script('probe'), popup: script('popup'), video: script('video'), film: script('film') }
+export const SCRIPTS = { approve: script('approve'), broadcast: script('broadcast'), chat: script('chat'), usage: script('usage_nav'), probe: script('probe'), popup: script('popup'), video: script('video'), film: script('film'), quiet: script('quiet') }
 const fingerprint = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 16)
 
 export type Probe = { state: 'composer' | 'login' | 'blocked' | 'unknown'; draft: boolean; busy: boolean; url: string }
@@ -51,8 +51,14 @@ export type Live = {
   size: { width: number; height: number; scale: number }
   /** Panels showing it right now. */
   viewed: number
+  /** The Chrome it is in, when that is the one behind. */
+  host?: Chrome
   approver: Approver
 }
+
+/** Chrome draws a new window in full for a moment before it is minimised. Chrome keeps a corner of it on the
+ * screen; the lower right one, over the taskbar, is no black box over Muse. */
+const ASIDE = { left: 20_000, top: 20_000, width: 1100, height: 800, windowState: 'minimized', background: true, focus: false }
 
 export class Manager {
   readonly store: Store
@@ -85,7 +91,10 @@ export class Manager {
     this.home = home
     this.muse = muse
     chrome.onChange = (kind, target) => {
-      if (kind === 'gone') { this.live.clear(); this.ghosts.clear() }
+      if (kind === 'gone' || kind === 'behind') {
+        const here = (l: Live) => !!l.host === (kind === 'behind')
+        for (const map of [this.live, this.ghosts]) for (const [id, l] of map) if (here(l)) map.delete(id)
+      }
       else if (target) this.targetChanged(target)
       this.onChange()
     }
@@ -312,7 +321,7 @@ export class Manager {
 
   // --- windows -----------------------------------------------------------------
 
-  private adopt(target: Pick<Target, 'targetId' | 'browserContextId'>): Live {
+  adopt(target: Pick<Target, 'targetId' | 'browserContextId'>): Live {
     const now = Date.now()
     const live: Live = {
       context: target.browserContextId ?? '', tab: target.targetId, phase: 'opening', minimized: false, minimizedAt: now,
@@ -332,8 +341,15 @@ export class Manager {
   }
 
   private async page(id: string, live: Live, url: string): Promise<string> {
+    if (live.host) {
+      const { targetId } = await live.host.send('Target.createTarget', { url: 'about:blank', browserContextId: live.space, newWindow: true })
+      live.host.own.add(targetId)
+      await this.dress(id, live, targetId)
+      if (url !== 'about:blank') await this.chrome.page(targetId, 'Page.navigate', { url })
+      return targetId
+    }
     await this.chrome.expectWindow()
-    const { targetId } = await this.chrome.send('Target.createTarget', { url: 'about:blank', browserContextId: live.space, newWindow: true, windowState: 'minimized', background: true, focus: false })
+    const { targetId } = await this.chrome.send('Target.createTarget', { url: 'about:blank', browserContextId: live.space, newWindow: true, ...ASIDE })
     await this.dress(id, live, targetId)
     await this.chrome.nameWindow(targetId)
     if (url !== 'about:blank') await this.chrome.page(targetId, 'Page.navigate', { url })
@@ -347,6 +363,7 @@ export class Manager {
     await this.setClock(id, tab)
     await this.chrome.page(tab, 'Page.enable')
     await this.chrome.page(tab, 'Page.addScriptToEvaluateOnNewDocument', { source: `${SCRIPTS.popup}(${JSON.stringify(HANDED)})` })
+    await this.chrome.page(tab, 'Page.addScriptToEvaluateOnNewDocument', { source: `${SCRIPTS.quiet}()` })
   }
 
   async fitTab(live: Live, tab: string) {
@@ -600,7 +617,7 @@ export class Manager {
     const account = this.need(id), open = this.live.get(id)
     if (!open) return this.borrow(id, work)
     await this.remember(id, open).catch(() => {})
-    const live = Object.assign(await this.summon(account), { hidden: true, held: 1 }), { lastUrl } = account
+    const live = Object.assign(await this.summon(account, undefined, true), { hidden: true, held: 1 }), { lastUrl } = account
     try {
       await this.load(account, live)
       return await work(live, account)
@@ -624,15 +641,15 @@ export class Manager {
   }
 
   /** Chrome quits without a window, so one small one is kept minimised while there is work out of sight. */
-  private async guard(): Promise<void> {
+  async guard(): Promise<void> {
     while (this.collecting) await sleep(200)
     if (this.chrome.running && (this.guardTab() || [...this.live.values()].some((l) => !l.space))) return
     return (this.guarding ??= (async () => {
-      if (this.chrome.running && this.chrome.targets.size) {
+      if (this.chrome.running && this.chrome.own.size) {
         // Asked of a Chrome that is already up, a profile's window would show itself first.
         const { browserContextId } = await this.chrome.send('Target.createBrowserContext', {})
         await this.chrome.expectWindow()
-        await this.chrome.send('Target.createTarget', { url: this.home + '/guard', browserContextId, newWindow: true, windowState: 'minimized', background: true, focus: false })
+        await this.chrome.send('Target.createTarget', { url: this.home + '/guard', browserContextId, newWindow: true, ...ASIDE })
       } else await this.chrome.open('Panel', this.home + '/guard', true)
       for (let i = 0; i < 60 && !this.guardTab(); i++) await sleep(100)
       const tab = this.guardTab()
@@ -675,6 +692,8 @@ export class Manager {
     await chrome.floatWindow(tab)
     await chrome.page(tab, 'Emulation.setFocusEmulationEnabled', { enabled: true })
     await this.setClock(account.id, tab)
+    await chrome.page(tab, 'Page.enable')
+    await chrome.page(tab, 'Page.addScriptToEvaluateOnNewDocument', { source: `${SCRIPTS.quiet}()` })
     await chrome.page(tab, 'Page.navigate', { url: this.muse })
     await chrome.send('Browser.setWindowBounds', { windowId: (await chrome.send('Browser.getWindowForTarget', { targetId: tab })).windowId, bounds: { left, top, width, height } }).catch(() => {})
     await chrome.closePage(empty)
@@ -690,17 +709,17 @@ export class Manager {
    * Gives an account a space of its own that is gone afterwards; its login is carried over. The window is
    * born minimised and never shows. A page without any window would not do: it is never drawn, and Muse waits for that.
    */
-  private async summon(account: Account, size?: Live['size']): Promise<Live> {
-    const { chrome } = this
+  private async summon(account: Account, size?: Live['size'], hidden = false): Promise<Live> {
+    const { chrome } = this, host = hidden ? await chrome.behind() : null, there = host ?? chrome
     const before = this.store.session(account.id) ?? []
     const port = this.proxyPort(account)
-    await this.guard()
-    const { browserContextId } = await chrome.send('Target.createBrowserContext', port ? { proxyServer: `http://127.0.0.1:${port}` } : {})
-    const live = Object.assign(this.adopt({ targetId: '', browserContextId }), { space: browserContextId as string, before, minimized: true, ...(size ? { size } : {}) })
+    if (!host) await this.guard()
+    const { browserContextId } = await there.send('Target.createBrowserContext', port ? { proxyServer: `http://127.0.0.1:${port}` } : {})
+    const live = Object.assign(this.adopt({ targetId: '', browserContextId }), { space: browserContextId as string, before, minimized: true, ...(size ? { size } : {}), ...(host ? { host } : {}) })
     try {
       live.tab = await this.page(account.id, live, 'about:blank')
       live.emulated = true
-      await chrome.send('Browser.setDownloadBehavior', { behavior: 'allow', browserContextId, downloadPath: join(homedir(), 'Downloads') }).catch(() => {})
+      await there.send('Browser.setDownloadBehavior', { behavior: 'allow', browserContextId, downloadPath: join(homedir(), 'Downloads') }).catch(() => {})
       for (const c of before) await chrome.page(live.tab, 'Network.setCookies', { cookies: [toChrome(c)] }).catch(() => {})
       return live
     } catch (e) {
@@ -721,12 +740,12 @@ export class Manager {
       if (tab) await chrome.closePage(tab)
       this.clocks.delete(tab)
     }
-    await chrome.send('Target.disposeBrowserContext', { browserContextId: live.space }).catch(() => {})
+    await (live.host ?? chrome).send('Target.disposeBrowserContext', { browserContextId: live.space }).catch(() => {})
     this.store.save()
   }
 
   private async haunt<T>(account: Account, work: (live: Live, account: Account) => Promise<T>): Promise<T> {
-    const live = Object.assign(await this.summon(account), { hidden: true, held: 1 })
+    const live = Object.assign(await this.summon(account, undefined, true), { hidden: true, held: 1 })
     try {
       this.ghosts.set(account.id, live)
       this.onChange()
@@ -887,7 +906,7 @@ export class Manager {
 
   private async tick() {
     this.watchNext()
-    if (this.ticking || !this.chrome.running) return
+    if (this.ticking || !this.chrome.alive) return
     this.restGuard()
     this.ticking = true
     try {
@@ -914,9 +933,13 @@ export class Manager {
   }
 
   /** Leaves Chrome's helper window open only while something still needs it. */
+  private behindAt = 0
   private restGuard() {
     const tab = this.guardTab()
-    const needed = this.ghosts.size > 0 || [...this.live.values()].some((l) => l.space) || this.lookers > 0 || (this.watching && this.watched().length > 0)
+    const behind = this.ghosts.size > 0 || this.lookers > 0 || this.measuring.size > 0 || (this.watching && this.watched().length > 0)
+    if (behind) this.behindAt = Date.now()
+    else if (Date.now() - this.behindAt > 180_000 && this.behindAt) { this.behindAt = 0; void this.chrome.endBehind() }
+    const needed = [...this.ghosts.values(), ...this.live.values()].some((l) => l.space && !l.host)
     this.guardIdle = tab && !needed ? this.guardIdle + 1 : 0
     if (tab && this.guardIdle > 10) void this.chrome.send('Target.closeTarget', { targetId: tab }).catch(() => {})
   }
@@ -939,7 +962,7 @@ export class Manager {
     if (Date.now() - this.handsOn > 5000) this.lastQuiet = Date.now()
     else if (Date.now() - this.lastQuiet < 60_000) return
     // Other work out of sight takes its share, but one place is always left for approving.
-    while (this.lookers < Math.max(1, this.room() - (this.ghosts.size - this.lookers))) {
+    while (this.lookers < Math.max(1, Math.min(this.quiet() ? 4 : 2, this.room() - (this.ghosts.size - this.lookers)))) {
       // Where something was going on a moment ago, the next question is more likely.
       const due = this.watched().filter((a) => !this.ghosts.has(a.id) && !this.arrivals.has(a.id) && !this.measuring.has(a.id) && !this.looks.get(a.id)?.failed)
         .map((a) => ({ id: a.id, restedAt: (this.looks.get(a.id)?.at ?? 0) - (this.looks.get(a.id)?.hot ? 300_000 : 0) }))
@@ -1008,7 +1031,7 @@ export class Manager {
   /** Accounts where the user has written something that is not sent yet. */
   async drafts(): Promise<string[]> {
     const names = new Set<string>()
-    await Promise.all([...this.chrome.targets.values()].filter((t) => this.isMuse(t.url)).map(async (t) => {
+    await Promise.all([...this.chrome.targets.values()].filter((t) => this.isMuse(t.url) && this.chrome.own.has(t.targetId)).map(async (t) => {
       const probe = await this.chrome.run<Probe>(t.targetId, SCRIPTS.probe).catch(() => null)
       if (!probe?.draft) return
       const id = [...this.live].find(([, l]) => l.context === t.browserContextId)?.[0]
@@ -1018,6 +1041,8 @@ export class Manager {
   }
 
   /** How many pages out of sight the memory allows now. */
+  /** Nobody is looking at an account now, so work behind it cannot make that one stutter. */
+  private quiet() { return ![...this.live.values()].some((l) => l.viewed) }
   room() { return slots(freemem() / 1048576) }
 
   /** Works through a list of accounts, as many at a time as memory allows. */
