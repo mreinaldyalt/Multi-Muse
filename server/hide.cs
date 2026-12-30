@@ -27,6 +27,8 @@ static class Hide {
   [DllImport("gdi32")] static extern IntPtr CreateRectRgn(int l, int t, int r, int b);
   [DllImport("gdi32")] static extern IntPtr CreateRoundRectRgn(int l, int t, int r, int b, int w, int h);
   [DllImport("gdi32")] static extern int CombineRgn(IntPtr to, IntPtr a, IntPtr b, int how);
+  [DllImport("user32")] static extern int GetWindowRgn(IntPtr window, IntPtr into);
+  [DllImport("gdi32")] static extern bool EqualRgn(IntPtr a, IntPtr b);
   [DllImport("gdi32")] static extern bool DeleteObject(IntPtr what);
   [DllImport("user32", EntryPoint = "SetWindowLongPtrW")] static extern IntPtr SetLong(IntPtr window, int what, IntPtr value);
   [DllImport("user32", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr GetLong(IntPtr window, int what);
@@ -38,6 +40,9 @@ static class Hide {
   [DllImport("user32")] static extern short GetAsyncKeyState(int key);
   [DllImport("user32")] static extern bool AttachThreadInput(uint from, uint to, bool on);
   struct Rect { public int l, t, r, b; }
+  [DllImport("dwmapi")] static extern int DwmSetWindowAttribute(IntPtr window, int what, ref int value, int size);
+  /** Windows would draw a frame with a close button around the part that was cut out, over the panel, and shift the holes in it. */
+  static void Frameless(IntPtr window) { int off = 1; DwmSetWindowAttribute(window, 2, ref off, 4); }
   [DllImport("user32")] static extern int GetMessage(out Message m, IntPtr window, uint from, uint to);
   [DllImport("user32")] static extern IntPtr SetTimer(IntPtr window, IntPtr id, uint ms, IntPtr call);
   [DllImport("user32")] static extern bool KillTimer(IntPtr window, IntPtr id);
@@ -98,15 +103,10 @@ static class Hide {
 
   /** Where the panel shows through, five numbers each: left, top, width, height and corner in its page. Clicks go there too. */
   static int[] holes = new int[0];
-  static string asCut = "";
 
   /** A window that was hidden or has just grown is black until Chrome draws it, so that part is cut off until then. */
   static void Cut(int w, int h) {
     openW = w; openH = h;
-    // The same again would only make it draw itself once more.
-    var now = shown + " " + w + " " + h + " " + place[0] + " " + place[1] + " " + place[6] + " " + place[7] + " " + string.Join(",", Array.ConvertAll(holes, x => x.ToString()));
-    if (now == asCut) return;
-    asCut = now;
     var seen = CreateRectRgn(place[6], place[7], place[6] + w, place[7] + h);
     for (int i = 0; i + 4 < holes.Length; i += 5) {
       int x = holes[i] - place[0] + place[6], y = holes[i + 1] - place[1] + place[7];
@@ -114,7 +114,11 @@ static class Hide {
       CombineRgn(seen, seen, hole, 4);
       DeleteObject(hole);
     }
-    SetWindowRgn(shown, seen, true);
+    // The same again would only make it draw itself once more. Asked of the window: Chrome puts a shape of its own there at times.
+    var has = CreateRectRgn(0, 0, 0, 0);
+    bool same = GetWindowRgn(shown, has) != 0 && EqualRgn(has, seen);
+    DeleteObject(has);
+    if (same) DeleteObject(seen); else SetWindowRgn(shown, seen, true);
   }
 
   static void Away(IntPtr window) {
@@ -153,6 +157,7 @@ static class Hide {
       shown = window;
       Cut(Math.Min(openW, place[2]), Math.Min(openH, place[3]));
       Lay();
+      Cut(openW, openH); // a new size makes Chrome take the cut away
       ShowWindow(window, 4);
       Rect now;
       GetWindowRect(window, out now);
@@ -234,7 +239,8 @@ static class Hide {
     GetWindowThreadProcessId(window, out process);
     if (process != chrome) return;
     if (window == panel) { Lay(); return; }
-    if (window == shown || window == leaving) return;
+    if (window == shown) { if (place != null) Cut(openW, openH); return; }
+    if (window == leaving) return;
     if (!ours.Contains(window)) {
       if (!IsWindowVisible(window)) return;
       // One that comes up in full, and is still wanted out of sight.
@@ -274,7 +280,7 @@ static class Hide {
     var given = name.ToString();
     if (given.StartsWith("mm:")) {
       given = given.Substring(3).Split(' ')[0];
-      if (!named.ContainsKey(given)) { named[given] = window; Say("named " + given); }
+      if (!named.ContainsKey(given)) { Frameless(window); named[given] = window; Say("named " + given); }
     }
   }
 

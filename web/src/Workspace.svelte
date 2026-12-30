@@ -137,7 +137,7 @@
   .work { display: grid; grid-template-columns: 264px minmax(0, 1fr); height: 100% } .work.narrow { grid-template-columns: 60px minmax(0, 1fr) }
   aside { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); background: var(--side) }
   aside > input { width: auto !important; margin: 12px 12px 8px }
-  .filters { display: flex; flex-wrap: wrap; padding: 0 6px 6px } .filters button { min-height: 28px; padding: 0 7px; font-size: 13px; color: var(--soft) } .filters button[aria-pressed='true'] { color: var(--ink); background: var(--hover) }
+  .filters { display: flex; justify-content: space-between; padding: 0 12px 6px } .filters button { min-height: 28px; padding: 0 6px; gap: 5px; font-size: 12.5px; color: var(--soft) } .filters button[aria-pressed='true'] { color: var(--ink); background: var(--hover) }
   .asking { justify-content: space-between; margin: 0 12px 8px; border-color: transparent; background: var(--wait-bg); color: var(--wait) }
   nav { flex: 1; overflow-y: auto; padding: 2px 8px; scrollbar-width: thin }
   nav a { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 4px 8px; border-radius: 7px; color: inherit; text-decoration: none }

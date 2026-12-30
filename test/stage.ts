@@ -33,8 +33,8 @@ const until = async (what: string, look: () => any, limit = 15) => {
   }
 }
 // Windows of our Chrome that are on screen: title and rectangle, the one on top first.
-const LOOK = `Add-Type 'using System;using System.Text;using System.Runtime.InteropServices;public class W{public struct R{public int l,t,r,b;}public delegate bool E(IntPtr h,IntPtr l);[DllImport("user32")]public static extern bool EnumWindows(E e,IntPtr l);[DllImport("user32")]public static extern bool IsWindowVisible(IntPtr h);[DllImport("user32")]public static extern int GetWindowThreadProcessId(IntPtr h,out int p);[DllImport("user32")]public static extern int GetWindowRgnBox(IntPtr h,out R r);[DllImport("user32")]public static extern bool GetWindowRect(IntPtr h,out R r);[DllImport("user32")]public static extern bool SetProcessDPIAware();[DllImport("user32",CharSet=CharSet.Unicode)]public static extern int GetWindowText(IntPtr h,StringBuilder s,int n);public static string N(int q){string r="";EnumWindows((h,l)=>{int p;GetWindowThreadProcessId(h,out p);if(p==q&&IsWindowVisible(h)){var s=new StringBuilder(200);GetWindowText(h,s,200);R o,c;GetWindowRect(h,out o);GetWindowRgnBox(h,out c);r+=s+"|"+o.l+"|"+o.t+"|"+(o.r-o.l)+"|"+(o.b-o.t)+"|"+(c.r-c.l)+"|"+(c.b-c.t)+"\\n";}return true;},IntPtr.Zero);return r;}}'; [void][W]::SetProcessDPIAware(); `
-let failed = false, meter: undefined | (() => Promise<unknown>), windows: undefined | (() => { title: string; x: number; y: number; w: number; h: number; seenW: number; seenH: number }[])
+const LOOK = `Add-Type 'using System;using System.Text;using System.Runtime.InteropServices;public class W{public struct R{public int l,t,r,b;}public delegate bool E(IntPtr h,IntPtr l);[DllImport("user32")]public static extern bool EnumWindows(E e,IntPtr l);[DllImport("user32")]public static extern bool IsWindowVisible(IntPtr h);[DllImport("user32")]public static extern int GetWindowThreadProcessId(IntPtr h,out int p);[DllImport("user32")]public static extern int GetWindowRgnBox(IntPtr h,out R r);[DllImport("user32")]public static extern bool GetWindowRect(IntPtr h,out R r);[DllImport("user32")]public static extern bool SetProcessDPIAware();[DllImport("dwmapi")]public static extern int DwmGetWindowAttribute(IntPtr h,int a,out int v,int n);[DllImport("user32",CharSet=CharSet.Unicode)]public static extern int GetWindowText(IntPtr h,StringBuilder s,int n);public static string N(int q){string r="";EnumWindows((h,l)=>{int p;GetWindowThreadProcessId(h,out p);if(p==q&&IsWindowVisible(h)){var s=new StringBuilder(200);GetWindowText(h,s,200);R o,c;GetWindowRect(h,out o);GetWindowRgnBox(h,out c);int f;DwmGetWindowAttribute(h,1,out f,4);r+=s+"|"+o.l+"|"+o.t+"|"+(o.r-o.l)+"|"+(o.b-o.t)+"|"+(c.r-c.l)+"|"+(c.b-c.t)+"|"+f+"\\n";}return true;},IntPtr.Zero);return r;}}'; [void][W]::SetProcessDPIAware(); `
+let failed = false, meter: undefined | (() => Promise<unknown>), windows: undefined | (() => { title: string; x: number; y: number; w: number; h: number; seenW: number; seenH: number; frame: boolean }[])
 const chrome = new Chrome(join(data, 'chrome'));
 (chrome as any).hideWindows = async () => {}
 try {
@@ -50,7 +50,7 @@ try {
   const panel = () => [...chrome.targets.values()].find((t) => t.url.startsWith(HOME + '/?app'))!.targetId
   const js = async (tab: string, expression: string) => (await chrome.page(tab, 'Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result?.value
   const pid = (await chrome.send('SystemInfo.getProcessInfo')).processInfo.find((p: any) => p.type === 'browser').id
-  windows = () => execFileSync('powershell', ['-NoProfile', '-Command', LOOK + `[W]::N(${pid})`]).toString().trim().split(/\r?\n/).filter(Boolean).map((l) => { const [title, x, y, w, h, seenW, seenH] = l.split('|'); return { title, x: +x, y: +y, w: +w, h: +h, seenW: +seenW, seenH: +seenH } })
+  windows = () => execFileSync('powershell', ['-NoProfile', '-Command', LOOK + `[W]::N(${pid})`]).toString().trim().split(/\r?\n/).filter(Boolean).map((l) => { const [title, x, y, w, h, seenW, seenH, frame] = l.split('|'); return { title, frame: frame === '1', x: +x, y: +y, w: +w, h: +h, seenW: +seenW, seenH: +seenH } })
     // The keyboard sign Windows itself puts on a desktop of its own.
     .filter((w) => w.title || w.w !== w.h)
   /** How far, in pixels, Muse's page is off the place kept for it: left, top, right, bottom. It has to lie above the panel. */
@@ -153,6 +153,8 @@ try {
   await call('assistant/save', { id: two })
   await until('tombol chat tampil di atas Muse', () => js(panel(), `!!document.querySelector('.ball')`))
   await sleep(600)
+  const laid = windows().filter((w) => w.title.startsWith('Muse'))
+  assert.ok(laid.length && laid.every((w) => !w.frame), 'Windows tidak menggambar bingkai di atas panel')
   const under = async () => {
     const [x, y] = JSON.parse(await js(panel(), `(()=>{const r=document.querySelector('.ball').getBoundingClientRect();return JSON.stringify([(r.x+r.width/2)*devicePixelRatio,(r.y+r.height/2)*devicePixelRatio])})()`)) as number[]
     const [w, h] = JSON.parse(await js(panel(), 'JSON.stringify([innerWidth*devicePixelRatio,innerHeight*devicePixelRatio])')) as number[], p = windows!().find((v) => v.title === 'Multi Muse')!, side = Math.floor((p.w - w) / 2)

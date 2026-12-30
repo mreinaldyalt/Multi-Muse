@@ -41,8 +41,8 @@ export function reveal(again = false) {
   if (!app) return
   requestAnimationFrame(async () => {
     if (sending) return void setTimeout(reveal, 15)
-    // A pixel inside its edge, so nothing of the page behind it shows around it.
-    const holes = [...document.querySelectorAll<HTMLElement>('[data-over]')].map((e) => { const r = e.getBoundingClientRect(); return [r.x + .7, r.y + .7, r.width - 1.4, r.height - 1.4, Number(e.dataset.over)] })
+    // A little around it too: the hole itself has hard edges, which would make round corners look torn.
+    const holes = [...document.querySelectorAll<HTMLElement>('[data-over]')].map((e) => { const r = e.getBoundingClientRect(); return [r.x - 2, r.y - 2, r.width + 4, r.height + 4, Number(e.dataset.over) + 2] })
     const now = JSON.stringify({ holes, scale: devicePixelRatio })
     if (now === sent && !again) return
     sent = now
