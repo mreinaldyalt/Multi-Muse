@@ -41,7 +41,7 @@
     {#each rows as { s, a } (a.id)}
       <div class="row"><span><b><i style:background={a.color}></i>{a.name}</b><small>{says(s)}</small>
           {#if chosen(a.id).length}<span class="chips">{#each chosen(a.id) as id (id)}<button onclick={() => hear(a.id, chosen(a.id).filter((x) => x !== id))} aria-label="Lepas {nameOf(id)} dari {a.name}">{nameOf(id)} ×</button>{/each}</span>{/if}
-          {#if s.team && !inReach(s.team).length}<small>Kelompok {s.team} belum berisi akun lain. Tambahkan di <a href="#akun">Kelola akun</a>, atau ubah yang diaturnya di <a href="#extension">Asisten</a>.</small>{/if}</span>
+          {#if s.team && !inReach(s.team).length}<small>Kelompok {s.team} belum berisi akun lain. Tambahkan di <a href="#akun">Kelola akun</a>, atau <button class="link" onclick={() => ask('assistant/save', { id: a.id, team: '' })}>biarkan ia mengatur semua akun</button>.</small>{/if}</span>
         <span class="pair">{#if chosen(a.id).length && !box.linked.includes(a.id) && !s.open}<button class="main" onclick={() => ask('assistant/open', { id: a.id })}>Buka chat</button>{/if}
           <button disabled={!inReach(s.team).length} aria-expanded={picking === a.id} onclick={() => (picking = picking === a.id ? '' : a.id)}>Pilih akun</button></span></div>
       {#if picking === a.id}<PickAccounts boss={a} accounts={inReach(s.team)} {box} onclose={() => (picking = '')} />{/if}
@@ -61,4 +61,5 @@
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px }
   .note { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 13px }
   @media (max-width: 620px) { .row { flex-wrap: wrap } dl { grid-template-columns: 1fr; gap: 2px } dd { margin-bottom: 8px } }
+  .link { display: inline; min-height: 0; padding: 0; border: 0; background: none !important; text-decoration: underline; text-underline-offset: 3px; font-weight: 600 }
 </style>

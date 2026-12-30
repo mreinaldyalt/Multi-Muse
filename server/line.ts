@@ -20,6 +20,8 @@ export class Line {
   private going = false
   /** What is still being done for someone who was told to ask again. */
   private late = new Map<string, Promise<Reply>>()
+  /** What came of the last call, when the connection was gone before it could be said. */
+  private unsaid = new Map<string, string>()
 
   constructor(where: () => { url: string; push: string } | null) { this.where = where }
 
@@ -65,14 +67,19 @@ export class Line {
         if (data === 'pong') return
         const { id, who, steps } = JSON.parse(String(data)) as { id: string; who: string; steps: string }
         const { text, image } = await this.answer(who, steps)
-        if (line.readyState === WebSocket.OPEN) line.send(JSON.stringify({ id, text, ...(image ? { image: { data: image.data, type: image.type } } : {}) }))
+        if (line.readyState !== WebSocket.OPEN) this.unsaid.set(who, text)
+        else line.send(JSON.stringify({ id, text, ...(image ? { image: { data: image.data, type: image.type } } : {}) }))
       }
     })
   }
 
   private async answer(who: string, steps: string): Promise<Reply> {
-    const before = this.late.get(who)
-    if (before && steps.trim()) return { text: 'Langkah sebelumnya belum selesai. Panggil lagi dengan langkah kosong untuk hasilnya' }
+    const before = this.late.get(who), lost = this.unsaid.get(who)
+    if (lost !== undefined && !before) {
+      this.unsaid.delete(who)
+      return { text: `Sambungan sempat putus. Hasil panggilan sebelumnya: ${lost}${steps.trim() ? '\nPanggilan yang ini BELUM dijalankan. Ulangi kalau masih perlu' : ''}` }
+    }
+    if (before && steps.trim()) return { text: 'Panggilan sebelumnya masih dikerjakan, dan yang ini BELUM dijalankan. Panggil dengan langkah kosong untuk hasil yang tadi, lalu ulangi yang ini' }
     if (!before && !steps.trim()) return { text: 'Tidak ada yang sedang dikerjakan. Isi langkahnya' }
     const work = before ?? this.onAsk(who, steps).catch((e: Error): Reply => ({ text: `Gagal: ${e.message}` }))
     this.late.set(who, work)

@@ -54,6 +54,8 @@ export type Settings = {
   updateDownload: boolean
   updateRestart: boolean
   updateNotify: boolean
+  /** Assistants do what they were asked without asking back, whatever it is. */
+  free: boolean
   /** The groups accounts can belong to, in the order they are shown. */
   teams: string[]
 }

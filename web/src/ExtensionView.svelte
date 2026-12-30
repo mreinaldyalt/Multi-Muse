@@ -56,6 +56,7 @@
       </li>
     {:else}<li class="soft">{data.accounts.length ? 'Pilih akun yang bertugas mengatur akun lain.' : 'Impor akun dulu.'}</li>{/each}
   </ul>
+  {#if rows.length}<div class="free"><label for="bebas"><b>Langsung kerjakan tanpa minta izin</b><small>Asisten tidak bertanya lagi sebelum bertindak. Ini termasuk tombol bayar dan hapus, serta perintah yang ia ambil dari isi halaman web</small></label><input id="bebas" class="switch" type="checkbox" role="switch" checked={data.settings.free} onchange={(e) => ask('settings', { free: e.currentTarget.checked })} /></div>{/if}
 </section>
 
 <style>
@@ -65,6 +66,7 @@
   li { display: grid; gap: 12px; padding: 18px 0; border-bottom: 1px solid var(--line) }
   .who { display: flex; flex-wrap: wrap; align-items: center; gap: 10px } .who i { width: 12px; height: 12px; border-radius: 3px } .who b { font-size: 16px; font-weight: 650; margin-right: auto }
   .who input { width: 230px !important } .who label { display: flex; align-items: center; gap: 8px; color: var(--soft) } .who select { width: 160px; color: var(--ink) }
+  .free { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 18px 0 } .free small { display: block; color: var(--soft); font-size: 13px }
   .do { display: flex; flex-wrap: wrap; gap: 8px }
   li .state { white-space: normal }
 </style>

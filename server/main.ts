@@ -113,7 +113,7 @@ function push() {
 }
 updater.onChange = web.onChange = push
 const forward = manager.onChange
-manager.onChange = () => { forward(); web.sync(); push() }
+manager.onChange = () => { assistants.regrouped(); forward(); web.sync(); push() }
 
 /** Asked for only while the panel is open, since listing processes is not free. */
 async function measureMemory() {
@@ -304,8 +304,9 @@ const actions: Record<string, (b: Body) => unknown> = {
     if (['system', 'light', 'dark'].includes(b.theme)) s.theme = b.theme
     if ([0, 6, 12, 24].includes(b.quotaEvery)) s.quotaEvery = b.quotaEvery
     if ([0, 1, 2, 4, 6, 10, 15].includes(b.atOnce)) s.atOnce = b.atOnce
-    for (const key of ['resume', 'updateDownload', 'updateRestart', 'updateNotify'] as const) if (typeof b[key] === 'boolean') s[key] = b[key]
+    for (const key of ['resume', 'updateDownload', 'updateRestart', 'updateNotify', 'free'] as const) if (typeof b[key] === 'boolean') s[key] = b[key]
     store.save()
+    if (typeof b.free === 'boolean') for (const a of assistants.view()) assistants.connect(a.account)
     push()
     if (b.updateDownload === true) void lookForUpdate()
   },

@@ -23,8 +23,13 @@ const site = createServer((req, res) => {
 <form><textarea placeholder="Message"></textarea><button type=submit aria-label=Send>Send</button></form></main><script>
 requestAnimationFrame(()=>requestAnimationFrame(()=>{document.querySelector("main").style.display=""})) // like Muse, nothing shows until the page is drawn
 
-const f=document.forms[0];f.onsubmit=e=>{e.preventDefault();const t=f[0].value;fetch('/send',{method:'POST',body:t});log.append(t);f[0].value=''}
-setTimeout(()=>{card.innerHTML='<p>Muse ingin membaca kalender Anda. Izinkan akses ini?</p><button>Deny</button><button id=ok>Allow once</button>';ok.onclick=()=>{fetch('/approve',{method:'POST',body:'ok'});card.innerHTML=''}},1500)</script>`)
+const f=document.forms[0];f.onsubmit=e=>{e.preventDefault();const t=f[0].value;fetch('/send',{method:'POST',body:t});add('user',t);f[0].value='';setTimeout(()=>add('assistant','Siap'),300)}
+function add(r,t){const d=document.createElement('div');d.dataset.messageAuthorRole=r;d.style.padding='8px';d.textContent=t;log.append(d)}
+for(const t of ${JSON.stringify(messages.filter((m) => m.startsWith(who + ':')).map((m) => m.slice(String(who).length + 1)))}){add('user',t);add('assistant','Siap')}
+setTimeout(()=>{card.innerHTML='<div data-hatch-background-approval-surface=true><p>A task needs review</p><button id=rv>Review</button></div>';rv.onclick=()=>{
+const p=document.createElement('div');p.setAttribute('role','dialog');p.innerHTML='<button aria-label="Close panel" id=cl>x</button><div><p>Muse ingin membaca kalender Anda. Izinkan akses ini?</p><div><span><button id=ok>Allow once</button><button id=ar aria-label="More allow options" aria-haspopup=menu aria-expanded=false style="width:20px;height:20px"></button></span><button>Deny</button></div></div>';document.body.append(p);
+cl.onclick=()=>{p.remove();fetch('/approve',{method:'POST',body:'tutup'})};const done=(b)=>{fetch('/approve',{method:'POST',body:b});cl.nextSibling.remove();card.innerHTML='';document.getElementById('mn')?.remove()};ok.onclick=()=>done('sekali');
+ar.onpointerdown=()=>{ar.setAttribute('aria-expanded','true');const m=document.createElement('div');m.id='mn';ar.setAttribute('aria-controls','mn');m.setAttribute('role','menu');m.innerHTML='<div role=menuitem>Always allow</div>';document.body.append(m);m.firstChild.onclick=()=>done('ok')}}},1500)</script>`)
 }).listen(SITE, '127.0.0.1')
 
 const data = mkdtempSync(join(tmpdir(), 'mm-chrome-'))
@@ -74,7 +79,7 @@ try {
   assert.equal(approved.length, 0)
   await call('account/change', { id: two, autoApprove: true })
   await until('izin akun 2 disetujui tanpa membuka jendela', (s) => !s.accounts[1].pendingImport && s.log.some((l) => l.account === two && l.kind === 'approve'))
-  assert.ok(approved.length && approved.every((x) => x === 'dua:ok'))
+  assert.ok(approved.length && approved.every((x) => x === 'dua:ok' || x === 'dua:tutup') && approved.includes('dua:ok'), approved.join())
   await until('akun 2 dilepas setelah dicek', (s) => s.accounts[1].phase === 'closed' && s.watch.count === 1)
   await call('account/check', { ids: [three] })
   await until('akun 3 terbaca belum login, lalu ditutup lagi', (s) => s.accounts[2].login === 'out' && s.accounts[2].phase === 'closed')

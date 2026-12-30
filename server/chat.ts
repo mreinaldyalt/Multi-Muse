@@ -79,14 +79,14 @@ export async function lostText(m: Manager, live: Live): Promise<string | null> {
 }
 
 /** Loads the page again, which shows what Muse really has: whether that message is among it. Null when that cannot be told. */
-export async function reachedMuse(m: Manager, live: Live, text: string): Promise<boolean | null> {
+export async function reachedMuse(m: Manager, live: Live, text: string, among = false): Promise<boolean | null> {
   const flat = (t: string) => t.replace(/\s+/g, ' ').trim().slice(0, 200)
   await m.chrome.page(live.tab, 'Page.reload', {}, 45_000).catch(() => {})
   let last = '', same = 0
   for (let i = 0; i < 60 && m.chrome.targets.has(live.tab); i++) {
     await sleep(1000)
     const chat = await read(m, live, ''), now = JSON.stringify(chat?.messages ?? [])
-    if (chat?.messages.slice(-6).some((x) => x.role === 'user' && flat(x.text) === flat(text))) return true
+    if (chat?.messages.slice(-6).some((x) => x.role === 'user' && (flat(x.text) === flat(text) || (among && x.text.replace(/\s+/g, ' ').includes(flat(text)))))) return true
     same = chat && now === last ? same + 1 : 0
     last = now
     // An empty page is one that is still loading, unless it stays that way.
@@ -95,8 +95,8 @@ export async function reachedMuse(m: Manager, live: Live, text: string): Promise
   return null
 }
 
-/** Waits for a sign that Muse has the message, on a slow line longer; false when it says it does not. */
-async function confirmed(m: Manager, live: Live, needle: string, cancelled: () => boolean): Promise<boolean> {
+/** Waits for a sign that Muse has the message, on a slow line longer; false when it says it does not, null when there is none. */
+async function confirmed(m: Manager, live: Live, needle: string, cancelled: () => boolean): Promise<boolean | null> {
   for (let i = 0; i < 25 && !cancelled(); i += 0.5) {
     await sleep(500)
     const probe = await m.chrome.run<Probe>(live.tab, SCRIPTS.probe).catch(() => null)
@@ -104,16 +104,20 @@ async function confirmed(m: Manager, live: Live, needle: string, cancelled: () =
     if ((await read(m, live, needle.slice(0, 70)))?.reply) return true
     if (i >= 11 && probe?.busy) return true
   }
-  return true
+  return cancelled() || null
 }
 
 /** Like `send`, and sends again what got lost on the way, after making sure that it did. */
 export async function deliver(m: Manager, live: Live, text: string, cancelled: () => boolean, files: Upload[] = []): Promise<Outcome> {
   for (let i = 0; ; i++) {
     const got = await send(m, live, text, cancelled, files)
-    if (got.state !== 'sent' || await confirmed(m, live, text.split('\n')[0], cancelled)) return got
-    const there = await reachedMuse(m, live, text)
+    if (got.state !== 'sent') return got
+    const sure = await confirmed(m, live, text.split('\n')[0], cancelled)
+    if (sure) return got
+    const there = await reachedMuse(m, live, text, files.length > 0)
     if (there) return got
+    // It never said that it was lost, so sending it again could make two of it.
+    if (sure === null) return { state: 'unsure', reason: 'Tidak ada tanda Muse menerima pesannya. Lihat dulu di akunnya sebelum mengulang' }
     if (there === null || i >= 2) return { state: 'failed', reason: 'Pesan tidak sampai ke Muse, mungkin karena internet lambat' }
   }
 }

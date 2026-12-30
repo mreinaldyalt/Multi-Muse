@@ -1,5 +1,13 @@
 # Perubahan
 
+## 1.5.2
+
+- Asisten: sakelar baru **Langsung kerjakan tanpa minta izin**. Kalau dinyalakan, asisten tidak bertanya lagi sebelum bertindak, termasuk untuk tombol bayar dan hapus. Bawaannya mati.
+- Auto approve: "A task needs review" dibuka, disetujui, dan ditutup sendiri. Yang dipilih "Selalu izinkan" bila ada, supaya izin yang sama tidak ditanya berulang.
+- Asisten yang dikeluarkan dari kelompoknya, dan kelompok itu kosong, kembali mengatur semua akun. Di Sinkronisasi ada tombol untuk mengubahnya langsung.
+- Pesan yang tidak ada tanda diterima Muse dicek ulang dan tidak lagi dilaporkan terkirim begitu saja.
+- Perintah yang dihentikan di tengah jalan menyebut akun mana yang belum dikerjakan, dan hasil yang tertahan karena sambungan putus tetap disampaikan.
+
 ## 1.5.1
 
 - Asisten selalu diberi tahu bila perintahnya gagal, beserta alasannya. Broadcast melaporkan hasil tiap akun: terkirim atau tidak, dan kenapa.

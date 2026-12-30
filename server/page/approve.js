@@ -107,6 +107,43 @@
     return null;
   }
 
+  // Work that goes on behind the chat asks in a panel, which has to be opened first.
+  function review() {
+    return Array.prototype.filter.call(document.querySelectorAll('[data-pel-click="chat_background_approval_review"],[data-hatch-background-approval-surface] button'), function (b) {
+      return usable(b) && /^(review|tinjau|lihat|periksa)\b/.test(label(b));
+    })[0];
+  }
+  function writing() {
+    return Array.prototype.some.call(document.querySelectorAll('textarea,[contenteditable="true"]'), function (el) { return usable(el) && clean(el.value || el.innerText); });
+  }
+  // The menu behind the arrow is drawn elsewhere on the page, and says which button it belongs to.
+  function alwaysOf(arrow) {
+    var menus = Array.prototype.filter.call(document.querySelectorAll('[role="menu"],[role="listbox"]'), function (m) {
+      return m.id && m.id === arrow.getAttribute('aria-controls') || arrow.id && m.getAttribute('aria-labelledby') === arrow.id;
+    });
+    return menus[0] && Array.prototype.filter.call(menus[0].querySelectorAll('[role^="menuitem"],[role="option"],' + BUTTONS), function (b) { return usable(b) && ALWAYS.test(label(b)); })[0];
+  }
+  // Such menus open when the mouse goes down, others when it is clicked.
+  function press(el) {
+    var how = { bubbles: true, cancelable: true, composed: true, button: 0, buttons: 1, pointerId: 1, pointerType: 'mouse', isPrimary: true };
+    el.dispatchEvent(new PointerEvent('pointerdown', how));
+    if (el.getAttribute('aria-expanded') !== 'true' && !el.hasAttribute('aria-haspopup')) el.click();
+  }
+
+  if (step === 'review') {
+    var open = review();
+    if (!open || writing()) return JSON.stringify({ ok: false });
+    open.click();
+    return JSON.stringify({ ok: true });
+  }
+  if (step === 'close') {
+    var panel = Array.prototype.filter.call(document.querySelectorAll('[role="dialog"]'), usable).pop();
+    var shut = panel && Array.prototype.filter.call(panel.querySelectorAll(BUTTONS), function (b) { return usable(b) && /^(close|tutup)\b/.test(clean(b.getAttribute('aria-label') || b.innerText).toLowerCase()); })[0];
+    if (shut) shut.click();
+    else if (panel) panel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, cancelable: true }));
+    return JSON.stringify({ ok: !!panel });
+  }
+
   var cards = find();
   if (step === 'click') {
     var match = cards.filter(function (c) { return c.id === args.id && c.text === args.text && c.detail === args.detail; })[0];
@@ -118,10 +155,13 @@
       var lasting = card && alwaysIn(card);
       if (lasting) {
         target = lasting;
-      } else if (args.expand) {
+      } else if (!args.expand) {
+        var opened = arrowOf(match.button), item = opened && alwaysOf(opened);
+        if (item) target = item;
+      } else {
         var arrow = arrowOf(match.button);
         if (arrow) {
-          arrow.click();
+          press(arrow);
           return JSON.stringify({ ok: false, how: 'expand' });
         }
       }
@@ -130,5 +170,5 @@
     target.click();
     return JSON.stringify({ ok: true, how: target === match.button ? 'once' : 'always' });
   }
-  return JSON.stringify({ cards: cards.map(function (c) { return { id: c.id, text: c.text, detail: c.detail }; }), passed: passed });
+  return JSON.stringify({ cards: cards.map(function (c) { return { id: c.id, text: c.text, detail: c.detail }; }), passed: passed, review: !cards.length && !!review() && !writing() });
 })

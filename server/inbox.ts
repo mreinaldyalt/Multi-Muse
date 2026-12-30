@@ -18,7 +18,7 @@ export const askMark = (text: string) => mark(text.replace(/\s+/g, ' ').trim().s
 type Kept = {
   url: string; push: string
   reads: Record<string, string[]>
-  keys: Record<string, { key: string; linked: boolean; hands?: boolean }>
+  keys: Record<string, { key: string; linked: boolean; hands?: boolean; free?: boolean }>
   seen: Record<string, Seen>
   /** What each assistant has asked an account, as fingerprints: answers to that are the ones it may be waiting for. */
   asked: Record<string, Asked[]>
@@ -165,6 +165,9 @@ export class Inbox {
   /** Connected before there was a browser in the inbox, so it does not know of that yet. */
   unaware(boss: string) { const its = this.kept?.keys[boss]; return !!its?.linked && !its.hands && this.line.up }
   aware(boss: string) { const its = this.kept?.keys[boss]; if (its) { its.hands = true; this.save() } }
+
+  /** Whether it still has to be told that it need not ask, or that it has to again. */
+  mood(boss: string, free: boolean) { const its = this.kept?.keys[boss]; if (!its?.linked || !!its.free === free) return false; its.free = free; this.save(); return true }
 
   /** Tells the inbox who may read, by the fingerprints of their keys. */
   private async sync() {
