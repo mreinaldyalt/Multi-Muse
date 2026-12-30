@@ -1,5 +1,14 @@
 # Perubahan
 
+## 1.2.0
+
+- Asisten bisa memakai browser sendiri: membuka situs, login, mengklik, mengetik, menggulir, dan memakai banyak tab. Ia bekerja di tabnya sendiri di menu Browser, di belakang, tanpa memakai mouse atau layar Anda.
+- Asisten juga bisa memakai halaman Muse akun lain beserta menunya.
+- Pesan yang ditandai Muse "Delivery not confirmed" dicek, lalu dikirim ulang sendiri kalau memang tidak sampai.
+- Jauh lebih hemat internet: kode halaman Muse cukup diunduh sekali untuk semua akun.
+- Chrome latar tidak lagi tertinggal saat program dimulai ulang.
+- Unduhan cukup satu zip, dan program memperbarui diri dari berkas yang sama.
+
 ## 1.1.0
 
 - Pembaruan otomatis: versi baru diunduh di latar, lalu dipasang saat program dimulai ulang. Bisa diatur di Pengaturan.

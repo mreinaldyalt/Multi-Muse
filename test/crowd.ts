@@ -9,11 +9,13 @@ import type { Snapshot } from '../server/types.ts'
 
 const SITE = 7769, PORT = 7768, HOME = `http://localhost:${PORT}`, COUNT = 12
 const seen = new Set<string>()
+let loads = 0
 const site = createServer((req, res) => {
   const who = /(?:^|; )session_token=([^;]+)/.exec(req.headers.cookie ?? '')?.[1]
   if (who && req.url === '/') seen.add(who)
+  if (req.url === '/app.js') { loads++; res.setHeader('cache-control', 'public, max-age=31536000, immutable'); res.setHeader('content-type', 'text/javascript'); return void res.end('document.title="Muse é siap"') }
   res.setHeader('content-type', 'text/html; charset=utf-8')
-  res.end(who ? '<title>Muse</title><main><form><textarea placeholder="Message"></textarea><button type=submit aria-label=Send>Send</button></form></main>' : '<button>Log in</button>')
+  res.end(who ? '<title>Muse</title><script src=/app.js></script><main><form><textarea placeholder="Message"></textarea><button type=submit aria-label=Send>Send</button></form></main>' : '<button>Log in</button>')
 }).listen(SITE, '127.0.0.1')
 
 const data = mkdtempSync(join(tmpdir(), 'mm-crowd-'))
@@ -45,6 +47,9 @@ try {
   console.log(`paling banyak terbuka ${most}, sudah diperiksa ${seen.size} dari ${COUNT} (${((Date.now() - from) / 1000).toFixed(0)}s)`)
   assert.ok(most >= 1 && most <= 4, `terbuka bersamaan: ${most}`)
   assert.equal(seen.size, COUNT)
+  // The first few come at the same moment, before there is anything to share.
+  assert.ok(loads >= 1 && loads <= 4, `kode Muse diunduh ${loads} kali`)
+  console.log(`kode Muse diunduh ${loads} kali untuk ${COUNT} akun`)
 } catch (e) {
   failed = true
   console.error('GAGAL', e)

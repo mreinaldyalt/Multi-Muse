@@ -16,9 +16,10 @@ const setVersion = (dir: string, version: string) => { const f = join(dir, 'pack
 
 let release: { version: string; zip: Buffer; sum: string } | null = null
 function offer(version: string, change: (dir: string) => void = () => {}) {
-  const dir = join(box, version), zip = join(box, version + '.zip')
+  const dir = join(box, version, 'Multi Muse'), zip = join(box, version + '.zip')
   copy(dir); setVersion(dir, version); change(dir)
-  execFileSync('C:/Windows/System32/tar.exe', ['-a', '-cf', zip, '-C', dir, 'server', 'web', ...PARTS.slice(2)])
+  mkdirSync(join(dir, 'node')); writeFileSync(join(dir, 'node/node.exe'), 'bukan node')
+  execFileSync('C:/Windows/System32/tar.exe', ['-a', '-cf', zip, '-C', join(box, version), 'Multi Muse'])
   const bytes = readFileSync(zip)
   release = { version, zip: bytes, sum: createHash('sha256').update(bytes).digest('hex') }
 }
@@ -30,7 +31,7 @@ const site = createServer(async (req, res) => {
     for (let i = 0; i < release.zip.length; i += 40_000) { res.write(release.zip.subarray(i, i + 40_000)); await sleep(20) }
     return void res.end()
   }
-  res.end(JSON.stringify({ tag_name: 'v' + release.version, body: '', assets: [{ name: `pembaruan-otomatis-${release.version}.zip`, size: release.zip.length, digest: 'sha256:' + release.sum, browser_download_url: `http://127.0.0.1:${SITE}/zip` }] }))
+  res.end(JSON.stringify({ tag_name: 'v' + release.version, body: '', assets: [{ name: `Multi-Muse-${release.version}.zip`, size: release.zip.length, digest: 'sha256:' + release.sum, browser_download_url: `http://127.0.0.1:${SITE}/zip` }] }))
 }).listen(SITE, '127.0.0.1')
 
 const call = async (action: string, body: object = {}) => {
@@ -68,6 +69,7 @@ try {
   await until('dimulai ulang sebagai 5.1.0', async () => (await state()).update.version === '5.1.0')
   assert.equal((await state()).accounts[0].id, id)
   assert.equal(existsSync(join(data, 'pembaruan/siap')), false)
+  assert.equal(existsSync(join(root, 'node')), false, 'Node yang dipakai tidak disentuh')
   await until('versi lama dihapus', () => !existsSync(join(data, 'pembaruan/lama')))
 
   offer('5.2.0'); release!.sum = '0'.repeat(64)

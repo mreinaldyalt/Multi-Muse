@@ -30,6 +30,14 @@
   if (asks) out.state = 'login';
   else if (box) {
     out.state = 'composer';
+    // Muse says so under a message its server never answered for; such a message is gone once the page is loaded again.
+    var alerts = document.querySelectorAll('main [role="alert"], [class*="group/msg"] [role="alert"]');
+    var last = alerts[alerts.length - 1];
+    if (last && /delivery not confirmed|not delivered|(belum|tidak) (terkonfirmasi|terkirim)/i.test(last.textContent) && shown(last, 5, 5)) {
+      var whole = last.closest('[class*="group/msg"], [data-message-author-role], [data-role]') || last.parentElement;
+      var all = document.querySelectorAll('[class*="group/msg"], [data-message-author-role], [data-role]');
+      if (!all.length || whole.contains(all[all.length - 1]) || all[all.length - 1].contains(whole)) out.lost = whole.querySelector('img, video, [data-testid*="attach" i]') ? 'files' : 'text';
+    }
     out.draft = ((box.value !== undefined ? box.value : box.textContent) || '').trim() !== '';
   }
   return JSON.stringify(out);

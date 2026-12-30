@@ -66,6 +66,20 @@ Asisten menulis baris `MM>` di jawabannya, dan program ini menjalankannya di lat
   di halaman Broadcast.
 - Akun baru dibuat kosong. Login tetap Anda lakukan sendiri.
 
+### Asisten memakai browser
+
+Suruh seperti biasa, misalnya "buka detik.com, gulir, lalu ringkas beritanya" atau "buka setelan di akun3". Asisten menulis
+`browser ALAMAT` atau `layar AKUN`, lalu `klik`, `ketik`, `tekan`, `gulir`, `kembali`, `tunggu`, `gambar`, dan `tab` (baru, pindah, tutup, daftar).
+
+- Ia bekerja di tab bertanda **Asisten** di menu Browser, di belakang. Anda bebas memakai program lain, atau membuka tab itu untuk melihatnya.
+- Login di menu Browser tersimpan dan dipakai juga oleh asisten. Cara paling aman: login sendiri sekali di sana. Kata sandi yang
+  Anda tulis di chat ikut terkirim ke Muse. Captcha dan kode verifikasi tetap Anda isi sendiri di tab itu.
+- Setiap langkah adalah satu pesan di chat asisten, jadi memakai kuota. Paling banyak 40 langkah untuk satu permintaan.
+- Isi halaman web tidak bisa membuat asisten mengatur akun atau membuka situs lain yang tidak Anda sebut. Tombol yang
+  menyangkut uang atau penghapusan baru ditekan setelah Anda menjawab. Halaman jahat tetap bisa mencoba mengecohnya, jadi
+  hindari tugas di situs yang tidak Anda percaya selagi login ke akun penting.
+- Memilih berkas untuk diunggah ke situs belum bisa.
+
 **Buka browser** di halaman yang sama memakai extension resmi "Muse from Meta" di jendela Chrome akun itu, supaya Muse bisa
 memakai situs web. Extension menolak alamat lokal, jadi tidak bisa membuka Multi Muse.
 

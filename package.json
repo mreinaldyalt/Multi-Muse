@@ -1,6 +1,6 @@
 {
   "name": "multi-muse",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "@reinaldyalaratte (https://instagram.com/reinaldyalaratte)",
   "license": "CC-BY-NC-SA-4.0",
   "private": true,
@@ -15,8 +15,8 @@
     "release": "node release.mjs",
     "check": "tsc -p tsconfig.json && svelte-check --tsconfig web/tsconfig.json --threshold error",
     "test": "node --test --test-timeout=20000 test/unit.test.ts test/features.test.ts",
-    "test:chrome": "node test/chrome.ts && node test/crowd.ts && node test/work.ts && node test/update.ts",
-    "test:screen": "node test/screen.ts && node test/stage.ts && node test/assistant.ts 1 && node test/assistant.ts 2"
+    "test:chrome": "node test/chrome.ts && node test/crowd.ts && node test/restart.ts && node test/work.ts && node test/update.ts",
+    "test:screen": "node test/screen.ts && node test/stage.ts && node test/assistant.ts 1 && node test/assistant.ts 2 && node test/browse.ts 1 && node test/browse.ts 2 && node test/browse.ts 3 && node test/browse.ts 4"
   },
   "devDependencies": {
     "@fontsource-variable/archivo": "^6.0.1",

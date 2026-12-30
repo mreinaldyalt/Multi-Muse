@@ -4,10 +4,11 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { Shared } from './shared.ts'
 
 export const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
 
-export type Target = { targetId: string; type: string; url: string; title: string; browserContextId?: string }
+export type Target = { targetId: string; type: string; url: string; title: string; browserContextId?: string; openerId?: string }
 type Reply = { id?: number; sessionId?: string; method?: string; params?: any; result?: any; error?: { message: string } }
 
 /** Muse's extension is only offered for Chrome itself; the others are a way out when it is not installed. */
@@ -68,6 +69,8 @@ export class Chrome {
   readonly own = new Set<string>()
   /** 'behind' is the other Chrome going, the one that works out of sight. */
   onChange: (kind: 'targets' | 'gone' | 'behind', target?: Target) => void = () => {}
+  /** What all accounts load alike; the one behind has the same. */
+  shared = new Shared()
   private path = ''
   private starting: Promise<void> | null = null
   private socket: WebSocket | null = null
@@ -96,6 +99,9 @@ export class Chrome {
   private coming: Promise<Chrome | null> | null = null
   private keeper: ChildProcess | null = null
   private refused = 0
+  private refusedAt = 0
+  /** The program is on its way out: a Chrome started now would be left behind, and be in the way of the next one. */
+  private ending = false
   private has(targetId: string) { return this.other?.own.has(targetId) ? this.other : null }
 
   /**
@@ -105,8 +111,10 @@ export class Chrome {
    */
   behind(): Promise<Chrome | null> {
     if (this.other?.running) return Promise.resolve(this.other)
-    if (!this.path || this.refused >= 2) return Promise.resolve(null)
-    return this.coming ??= this.startBehind().catch(() => { this.refused++; return null }).finally(() => { this.coming = null })
+    if (this.ending) return Promise.reject(new Error('Program sedang berhenti'))
+    // Whatever was in the way may be gone after a while.
+    if (!this.path || (this.refused >= 2 && Date.now() - this.refusedAt < 180_000)) return Promise.resolve(null)
+    return this.coming ??= this.startBehind().catch(() => { this.refused++; this.refusedAt = Date.now(); return null }).finally(() => { this.coming = null })
   }
 
   private async startBehind(): Promise<Chrome> {
@@ -114,12 +122,16 @@ export class Chrome {
     if (!exe) throw new Error('compiler')
     const other = this.other ??= new Chrome(this.userData + '-latar')
     other.targets = this.targets
+    other.shared = this.shared
     other.onChange = (kind, target) => this.onChange(kind === 'gone' ? 'behind' : kind, target)
     await this.endBehind()
     // Left by a run that was cut off.
     if (await other.join()) { await other.send('Browser.close').catch(() => {}); await sleep(500) }
     await other.unlocked()
     const port = await freePort()
+    if (this.ending) throw new Error('Program sedang berhenti')
+    // Known from here on, so that it can be found and closed even when this run ends before it answers.
+    writeFileSync(other.note, JSON.stringify({ port, address: '' }))
     const keeper = this.keeper = spawn(exe, [other.path, ...other.args('Latar', port), 'about:blank'], { windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] })
     keeper.stdin!.on('error', () => {})
     let gone = false
@@ -130,6 +142,12 @@ export class Chrome {
     }
     keeper.stdin!.end()
     throw new Error('Chrome latar tidak merespons')
+  }
+
+  /** Closes both for good. */
+  async end() {
+    this.ending = true
+    await Promise.all([this.send('Browser.close').catch(() => {}), (this.coming ?? Promise.resolve()).then(() => this.endBehind())])
   }
 
   /** Lets it go when there is nothing to do; it is back within seconds. */
@@ -156,6 +174,8 @@ export class Chrome {
   async join(): Promise<boolean> {
     try {
       const last = JSON.parse(readFileSync(this.note, 'utf8')) as { port: number; address: string }
+      // One that never answered has no address yet; then only its lock says that it is still there.
+      if (!last.address && !existsSync(join(this.userData, 'lockfile'))) return false
       return await this.reach(last.port, last.address) && (await this.hideWindows(true), true)
     } catch {
       return false
@@ -400,6 +420,7 @@ export class Chrome {
   /** Addresses a page wanted to open in a new tab; see page/popup.js. */
   onHanded: (targetId: string, url: string) => void = () => {}
   private onPage(targetId: string, method: string, params: any) {
+    if (method === 'Fetch.requestPaused') return void this.shared.paused(this, targetId, params)
     if (method === 'Page.javascriptDialogOpening' && params.type === 'prompt' && params.message.startsWith(HANDED)) {
       void this.page(targetId, 'Page.handleJavaScriptDialog', { accept: true }).catch(() => {})
       this.onHanded(targetId, params.message.slice(HANDED.length))
@@ -418,16 +439,16 @@ export class Chrome {
   }
 
   /** Sends to one page, attaching to it the first time. */
-  async page(targetId: string, method: string, params: object = {}): Promise<any> {
+  async page(targetId: string, method: string, params: object = {}, timeout?: number): Promise<any> {
     const other = this.has(targetId)
-    if (other) return other.page(targetId, method, params)
+    if (other) return other.page(targetId, method, params, timeout)
     let session = this.sessions.get(targetId)
     if (!session) {
       session = this.send('Target.attachToTarget', { targetId, flatten: true }).then((r) => { this.pageOf.set(r.sessionId, targetId); return r.sessionId as string })
       this.sessions.set(targetId, session)
       session.catch(() => this.sessions.delete(targetId))
     }
-    return this.send(method, params, await session)
+    return this.send(method, params, await session, timeout)
   }
 
   /** Waits for a worker of that name to appear in the page while `start` runs, and gives a way to talk to it. */

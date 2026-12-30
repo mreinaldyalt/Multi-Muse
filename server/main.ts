@@ -16,7 +16,7 @@ import { Web } from './web.ts'
 import { Vault } from './vault.ts'
 import { Batches, splitPrompts } from './batch.ts'
 import { lock, unlock } from './backup.ts'
-import { compose, handoffText, readChat } from './chat.ts'
+import { compose, deliver, handoffText, lostText, reachedMuse, readChat } from './chat.ts'
 import { Files } from './files.ts'
 import { Groups } from './group.ts'
 import { Shelf, toSkill } from './library.ts'
@@ -56,6 +56,22 @@ const shelf = new Shelf(store, () => manager.onChange())
 const screens = new Screens(manager, join(DATA, 'unggah'))
 const web = new Web(manager, HOME)
 assistants.web = web
+// A message that got lost in an account that is open is sent again, once for each time.
+const saving = new Set<string>()
+manager.onLost = (id, live) => {
+  if (saving.has(id)) return
+  saving.add(id)
+  void (async () => {
+    const text = await lostText(manager, live)
+    if (!text || live.held) return
+    live.held++
+    try {
+      if (await reachedMuse(manager, live, text) !== false) return
+      const got = await deliver(manager, live, text, () => !chrome.targets.has(live.tab))
+      store.note({ account: id, kind: got.state === 'sent' ? 'info' : 'error', text: got.state === 'sent' ? 'Pesan yang tidak sampai ke Muse dikirim ulang' : got.reason ?? 'Pesan tidak sampai ke Muse' })
+    } finally { live.held-- }
+  })().catch((e: Error) => manager.fail(id, e)).finally(() => setTimeout(() => saving.delete(id), 60_000))
+}
 const stage = new Stage(manager, () => web.screen())
 // Pictures cost far more than the real thing, so not both at a time.
 screens.shownElsewhere = () => !!manager.panelTab()
@@ -384,7 +400,8 @@ function showPanel() {
 async function quit(again = false) {
   const open = assistants.view().filter((s) => s.open).map((s) => s.account)
   store.save()
-  await Promise.all([chrome.send('Browser.close').catch(() => {}), chrome.endBehind()])
+  manager.watching = false
+  await Promise.race([chrome.end(), sleep(8000)])
   await sleep(500)
   if (again) {
     if (open.length) store.write('buka.json', open)

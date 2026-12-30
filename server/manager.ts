@@ -18,10 +18,10 @@ const TICK_MS = 3000
 const COLORS = ['#2f6fde', '#c2410c', '#0f8a6a', '#a21caf', '#b7791f', '#475569', '#be123c', '#4d7c0f', '#0e7490']
 
 const script = (name: string) => readFileSync(new URL(`./page/${name}.js`, import.meta.url), 'utf8').replace(/^(\s*\/\/[^\n]*\n)+/, '').trim()
-export const SCRIPTS = { approve: script('approve'), broadcast: script('broadcast'), chat: script('chat'), usage: script('usage_nav'), probe: script('probe'), popup: script('popup'), video: script('video'), film: script('film'), quiet: script('quiet') }
+export const SCRIPTS = { approve: script('approve'), broadcast: script('broadcast'), chat: script('chat'), usage: script('usage_nav'), probe: script('probe'), popup: script('popup'), video: script('video'), film: script('film'), quiet: script('quiet'), look: script('look') }
 const fingerprint = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 16)
 
-export type Probe = { state: 'composer' | 'login' | 'blocked' | 'unknown'; draft: boolean; busy: boolean; url: string }
+export type Probe = { state: 'composer' | 'login' | 'blocked' | 'unknown'; draft: boolean; busy: boolean; url: string; lost?: 'text' | 'files' }
 
 /** An account whose window is open right now. */
 export type Live = {
@@ -84,6 +84,8 @@ export class Manager {
   private opening = new Set<string>()
   /** A page of an account opened another one. */
   onPopup: (id: string, tab: string) => void = () => {}
+  /** The last message of an account that is open did not reach Muse. */
+  onLost: (id: string, live: Live) => void = () => {}
 
   constructor(store: Store, chrome: Chrome, home: string, muse: string) {
     this.store = store
@@ -362,6 +364,7 @@ export class Manager {
     await this.chrome.page(tab, 'Emulation.setFocusEmulationEnabled', { enabled: true })
     await this.setClock(id, tab)
     await this.chrome.page(tab, 'Page.enable')
+    await this.chrome.shared.serve(this.chrome, tab).catch(() => {})
     await this.chrome.page(tab, 'Page.addScriptToEvaluateOnNewDocument', { source: `${SCRIPTS.popup}(${JSON.stringify(HANDED)})` })
     await this.chrome.page(tab, 'Page.addScriptToEvaluateOnNewDocument', { source: `${SCRIPTS.quiet}()` })
   }
@@ -693,6 +696,7 @@ export class Manager {
     await chrome.page(tab, 'Emulation.setFocusEmulationEnabled', { enabled: true })
     await this.setClock(account.id, tab)
     await chrome.page(tab, 'Page.enable')
+    await chrome.shared.serve(chrome, tab).catch(() => {})
     await chrome.page(tab, 'Page.addScriptToEvaluateOnNewDocument', { source: `${SCRIPTS.quiet}()` })
     await chrome.page(tab, 'Page.navigate', { url: this.muse })
     await chrome.send('Browser.setWindowBounds', { windowId: (await chrome.send('Browser.getWindowForTarget', { targetId: tab })).windowId, bounds: { left, top, width, height } }).catch(() => {})
@@ -1097,6 +1101,7 @@ export class Manager {
     live.busy = probe.busy
     live.checkedAt = now
     this.signedIn(account, live, probe)
+    if (probe.lost && !probe.draft) this.onLost(id, live)
     live.waiting = await live.approver.scan(this.approvals(id, account, live))
     if (before !== [live.busy, live.waiting, account.login].join()) this.onChange()
     if (probe.state === 'composer' && account.imported && live.ticks % 20 === 0) await this.heal(account, live)

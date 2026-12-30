@@ -3,9 +3,11 @@ import type { Upload } from './chat.ts'
 import type { Live, Manager } from './manager.ts'
 import type { WebState } from './types.ts'
 
-type Tab = { id: string; url: string; title: string; target?: string }
-type Kept = { tabs: { id: string; url: string; title: string }[]; active: string; targets: string[] }
+type Tab = { id: string; url: string; title: string; by?: string; target?: string }
+type Kept = { tabs: Omit<Tab, 'target'>[]; active: string; targets: string[] }
 const PROFILE = 'Browser', MAX_TABS = 20
+/** A site only answers to this once it does, which a slow line makes long. */
+const SLOW = 45_000
 
 /** What was typed: an address as it is, anything else is looked up. */
 export function address(typed: string): string {
@@ -52,7 +54,7 @@ export class Web {
   /** Left by a run that was cut off; opened again when they are wanted. */
   async rejoin() { for (const t of this.old) if (this.chrome.targets.has(t)) await this.chrome.closePage(t) }
 
-  view(): WebState { return { active: this.active, tabs: this.tabs.map(({ id, url, title }) => ({ id, url, title })) } }
+  view(): WebState { return { active: this.active, tabs: this.tabs.map(({ id, url, title, by }) => ({ id, url, title, ...(by ? { by } : {}) })) } }
   private get now() { return this.tabs.find((t) => t.id === this.active) }
   private changed() {
     const kept: Kept = { ...this.view(), targets: this.tabs.flatMap((t) => t.target ?? []) }, text = JSON.stringify(kept)
@@ -103,6 +105,16 @@ export class Web {
     const beside = this.tabs.find((t) => t.target && t.target !== target)?.target
     if (!beside || await window(beside) !== await window(target) || !this.chrome.targets.has(target)) return
     const page = this.chrome.targets.get(target)!, tab: Tab = { id: this.name(), url: page.url, title: page.title || page.url, target }
+    const from = this.tabs.find((t) => t.target && t.target === page.openerId)
+    if (from?.by && this.driven.has(from.id)) {
+      // An assistant's click opened it: it goes on there, and the user stays where they are.
+      tab.by = from.by
+      this.tabs.splice(this.tabs.indexOf(from) + 1, 0, tab)
+      this.own.set(from.by, tab.id)
+      const { now } = this
+      if (now?.target && now !== from) await this.chrome.send('Target.activateTarget', { targetId: now.target }).catch(() => {})
+      return this.changed()
+    }
     this.tabs.splice(this.tabs.findIndex((t) => t.id === this.active) + 1, 0, tab)
     this.active = tab.id
     live.tab = target
@@ -116,7 +128,9 @@ export class Web {
     const now = this.now
     if (!now) return Promise.reject(new Error('Belum ada halaman yang dibuka'))
     if (this.live && now.target && this.chrome.targets.has(now.target)) return Promise.resolve(this.live)
-    return this.opening ??= this.load(now).finally(() => { this.opening = null })
+    // What is being opened may be another tab than this one.
+    if (this.opening) return this.opening.then(() => this.screen())
+    return this.opening = this.load(now).finally(() => { this.opening = null })
   }
 
   private async load(tab: Tab): Promise<Live> {
@@ -150,6 +164,79 @@ export class Web {
     return this.live
   }
 
+  // --- assistants ------------------------------------------------------------------
+
+  /** The tab each assistant works in, by account, and the tabs where one is at work right now. */
+  private own = new Map<string, string>()
+  readonly driven = new Set<string>()
+  tab(id: string) { return this.tabs.find((t) => t.id === id) }
+  get current() { return this.now?.id ?? '' }
+  /** Whether the user has this tab before them. */
+  private viewed(tab: Tab) { return !!this.live?.viewed && this.active === tab.id }
+
+  /** The assistant's own tab, or none yet. */
+  tabOf(account: string) { return this.tabs.find((t) => t.id === this.own.get(account)) ?? this.tabs.find((t) => t.by === account) }
+
+  /** Opens an address for an assistant in a tab of its own, behind the one the user is on. Gives the tab. */
+  async goFor(account: string, url: string, fresh = false): Promise<string> {
+    let tab = fresh ? undefined : this.tabOf(account)
+    if (!tab) {
+      if (this.tabs.length >= MAX_TABS) throw new Error(`Paling banyak ${MAX_TABS} tab. Tutup salah satu dulu`)
+      this.tabs.push(tab = { id: this.name(), url, title: url, by: account })
+      if (!this.now) this.active = tab.id
+    }
+    this.own.set(account, tab.id)
+    tab.url = url
+    const there = !!tab.target && this.chrome.targets.has(tab.target), target = await this.ready(tab.id)
+    if (there) await this.chrome.page(target, 'Page.navigate', { url }, SLOW)
+    this.changed()
+    return tab.id
+  }
+
+  /** Goes on in another of its tabs. */
+  turnTo(account: string, id: string) { if (this.tab(id)?.by === account) this.own.set(account, id) }
+
+  /** The page of a tab, loaded when it is not, without bringing it before the user. */
+  async ready(id: string): Promise<string> {
+    const tab = this.tab(id)
+    if (!tab) throw new Error('Tab itu sudah ditutup')
+    while (this.opening) await this.opening.catch(() => {})
+    if (!tab.target || !this.chrome.targets.has(tab.target)) {
+      this.opening = (this.live ? this.slip(tab, this.live) : this.load(tab)).finally(() => { this.opening = null })
+      try { await this.opening } catch (e) { if (!tab.target) this.tabs = this.tabs.filter((t) => t !== tab); this.changed(); throw e }
+    }
+    const target = tab.target!
+    await this.plain(target)
+    // Out of sight the window can have any size; one that is looked at has its own.
+    await (this.viewed(tab) ? this.chrome.page(target, 'Emulation.clearDeviceMetricsOverride') : this.chrome.page(target, 'Emulation.setDeviceMetricsOverride', { width: 1200, height: 850, deviceScaleFactor: 1, mobile: false }))
+    return target
+  }
+
+  private plained = new Set<string>()
+  /** A window a site opens would come up on the user's screen; as a tab it can still talk to the page it came from. */
+  private async plain(target: string) {
+    if (this.plained.has(target)) return
+    this.plained.add(target)
+    const source = '(()=>{const open=window.open;window.open=function(url,name){return open.call(window,url,name)}})()'
+    await this.chrome.page(target, 'Page.enable')
+    await this.chrome.page(target, 'Page.addScriptToEvaluateOnNewDocument', { source })
+    await this.chrome.page(target, 'Runtime.evaluate', { expression: source })
+  }
+
+  /** Adds a tab behind the others. Only a click with Ctrl does that, on a link of a page that is there. */
+  private async slip(tab: Tab, live: Live): Promise<Live> {
+    const from = this.tabs.find((t) => t.target && this.chrome.targets.has(t.target))!
+    const made = new Promise<string>((done, fail) => { this.coming = done; setTimeout(() => { if (this.coming === done) this.coming = null; fail(new Error('Tab untuk asisten tidak terbuka')) }, 8000) })
+    made.catch(() => {})
+    await this.chrome.page(from.target!, 'Runtime.evaluate', { expression: `(()=>{const a=document.createElement('a');a.href='about:blank';a.target='_blank';a.rel='noopener';a.dispatchEvent(new MouseEvent('click',{ctrlKey:true,cancelable:true}))})()`, userGesture: true })
+    tab.target = await made
+    await this.chrome.page(tab.target, 'Page.enable')
+    await this.plain(tab.target)
+    await this.chrome.page(tab.target, 'Page.navigate', { url: tab.url }, SLOW)
+    this.changed()
+    return live
+  }
+
   private async visit(tab: Tab, url: string) {
     tab.url = url
     // Answers only once the site does; what went wrong is on the page itself then.
@@ -177,6 +264,7 @@ export class Web {
     if (!tab) return
     this.active = id
     this.changed()
+    if (tab.by && tab.target) await this.chrome.page(tab.target, 'Emulation.clearDeviceMetricsOverride').catch(() => {})
     if (this.opening) await this.opening.catch(() => {})
     if (this.active !== id) return
     const live = await this.screen()

@@ -73,7 +73,7 @@ export class Updater {
     this.set({ next, notes: String(release.body ?? '').slice(0, 3000), checkedAt: Date.now() })
     if (!fetchIt) return this.set({ phase: 'available' })
 
-    const asset = release.assets.find((a) => /^pembaruan-otomatis-.*\.zip$/.test(a.name)), sum = /^sha256:([0-9a-f]{64})$/.exec(asset?.digest ?? '')?.[1]
+    const asset = release.assets.find((a) => /^Multi-Muse-.*\.zip$/.test(a.name)), sum = /^sha256:([0-9a-f]{64})$/.exec(asset?.digest ?? '')?.[1]
     if (!asset || !sum || asset.size > LIMIT || new URL(asset.browser_download_url).origin !== (this.source === RELEASES ? 'https://github.com' : new URL(this.source).origin)) throw new Error('Berkas pembaruan di rilis ini tidak lengkap')
     this.set({ phase: 'downloading', progress: 0 })
     mkdirSync(this.dir, { recursive: true })
@@ -101,8 +101,9 @@ export class Updater {
     const to = this.at('siap')
     rmSync(to, { recursive: true, force: true })
     mkdirSync(to, { recursive: true })
+    // The same file people download: everything is in one folder there, and the Node in it is left out.
     // Comes with Windows, reads zip files, and refuses paths that lead out of the folder.
-    await new Promise<void>((done, fail) => execFile(join(process.env.SystemRoot ?? 'C:/Windows', 'System32/tar.exe'), ['-xf', zip, '-C', to], { windowsHide: true }, (e) => (e ? fail(new Error('Pembaruan tidak bisa dibuka')) : done())))
+    await new Promise<void>((done, fail) => execFile(join(process.env.SystemRoot ?? 'C:/Windows', 'System32/tar.exe'), ['-xf', zip, '-C', to, '--strip-components', '1', '--exclude', 'Multi Muse/node'], { windowsHide: true }, (e) => (e ? fail(new Error('Pembaruan tidak bisa dibuka')) : done())))
     if (this.versionIn(to) !== version || PARTS.some((p) => !existsSync(join(to, p))) || !existsSync(join(to, 'server/main.ts')) || !existsSync(join(to, 'web/dist/index.html'))) {
       rmSync(to, { recursive: true, force: true })
       throw new Error('Isi pembaruan tidak lengkap')
