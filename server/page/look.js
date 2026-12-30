@@ -3,7 +3,7 @@
 (function (step, args) {
   var USE = 'a[href],button,input:not([type="hidden"]),textarea,select,summary,[role="button"],[role="link"],[role="checkbox"],[role="radio"],[role="switch"],[role="tab"],[role="menuitem"],[role="menuitemradio"],[role="menuitemcheckbox"],[role="option"],[role="combobox"],[role="textbox"],[role="searchbox"],[role="slider"],[contenteditable=""],[contenteditable="true"],[onclick]';
   var SKIP = /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|SVG|HEAD|OBJECT|EMBED)$/i;
-  var s = window.__mmLook || (window.__mmLook = { numbers: new WeakMap(), things: {} });
+  var s = window.__mmLook || (window.__mmLook = { numbers: new WeakMap(), things: {}, marks: {} });
   function squeeze(t, max) { t = (t || '').replace(/\s+/g, ' ').trim(); return t.length > max ? t.slice(0, max) + '…' : t; }
 
   // Where an element is in the window, also when it is in a frame of the same site.
@@ -61,10 +61,11 @@
     return document.scrollingElement || document.documentElement;
   }
 
-  if (step === 'state') return JSON.stringify({ ready: document.readyState, size: document.body ? document.body.getElementsByTagName('*').length + document.body.textContent.length : 0, url: location.href });
+  if (step === 'state') return JSON.stringify({ ready: document.readyState, size: document.body ? document.body.getElementsByTagName('*').length + document.body.textContent.length : 0, url: location.href,
+    off: document.querySelectorAll('button:disabled,input:disabled,select:disabled,textarea:disabled,[aria-disabled="true"]').length });
 
   if (step === 'look') {
-    var lines = [], line = '', length = 0, count = 0, next = args.next, full = false, bottom = innerHeight * 1.25;
+    var twice = {}, lines = [], line = '', length = 0, count = 0, next = args.next, full = false, bottom = innerHeight * 1.25;
     var flush = function () { line = squeeze(line, 600); if (line && line !== lines[lines.length - 1]) { lines.push(line); length += line.length + 1; } line = ''; if (length > args.max) full = true; };
     var seen = function (el) { var p = place(el); return p.w > 2 && p.h > 2 && p.y + p.h > 0 && p.y < bottom && p.x + p.w > 0 && p.x < innerWidth; };
     var walk = function (node) {
@@ -88,9 +89,13 @@
       var use = node.matches(USE) || (c.cursor === 'pointer' && node.tabIndex >= 0 && !node.closest('a,button'));
       if (use && c.visibility !== 'hidden' && (seen(node) || field(node) && node.labels && node.labels[0] && seen(node.labels[0]))) {
         var n = s.numbers.get(node);
-        if (!n) { n = next++; s.numbers.set(node, n); }
+        var k = kind(node), says = name(node);
+        // Many sites put a new element in place of the old one at every change. The same thing in the same place keeps its number.
+        var mark = k + '|' + says + '|' + squeeze(node.parentElement && node.parentElement.textContent, 80), was = s.marks[mark];
+        if (!n) { n = was && !twice[mark] && !(s.things[was] && s.things[was].isConnected) ? was : next++; s.numbers.set(node, n); }
+        s.marks[mark] = twice[mark] ? 0 : n; twice[mark] = true;
         s.things[n] = node;
-        var k = kind(node), says = name(node), holds = k !== 'isian' && node.querySelector(USE);
+        var holds = k !== 'isian' && node.querySelector(USE);
         flush();
         if (says || k !== 'tautan' && !holds) { line = '[' + n + '] ' + k + ' "' + (holds ? squeeze(says, 50) : says) + '"' + more(node, k); flush(); if (++count >= 120) full = true; }
         if (!holds) return;
@@ -103,8 +108,22 @@
     };
     // Something over the whole page is all that can be used until it is closed.
     var over = Array.prototype.filter.call(document.querySelectorAll('[aria-modal="true"],dialog[open]'), function (d) { return (d.tagName !== 'DIALOG' || d.matches(':modal') || d.getAttribute('aria-modal')) && drawn(d) && seen(d); }).pop();
+    // Others do not say so, but lie on a sheet that covers all the rest.
+    if (!over) over = Array.prototype.filter.call(document.querySelectorAll('[role="dialog"],[role="alertdialog"]'), function (d) {
+      if (!drawn(d) || !seen(d)) return false;
+      var b = d.getBoundingClientRect();
+      return [[3, innerHeight / 2], [innerWidth - 4, innerHeight / 2], [innerWidth / 2, 3], [innerWidth / 2, innerHeight - 4]].some(function (at) {
+        if (at[0] >= b.left && at[0] <= b.right && at[1] >= b.top && at[1] <= b.bottom) return false;
+        var h = document.elementFromPoint(at[0], at[1]);
+        if (!h || getComputedStyle(h).position !== 'fixed') return false;
+        var r = h.getBoundingClientRect();
+        return r.width * r.height > innerWidth * innerHeight * 0.9 && (h.contains(d) || !h.querySelector(USE));
+      });
+    }).pop();
     if (over) { line = '(yang tampil di atas halaman:)'; flush(); }
     if (over || document.body) walk(over || document.body);
+    // A list that was opened in it may be drawn beside it.
+    if (over) Array.prototype.forEach.call(document.querySelectorAll('[role="menu"],[role="listbox"],[role="alert"]'), function (d) { if (!over.contains(d) && !d.closest('[aria-hidden="true"]') && drawn(d) && seen(d)) walk(d); });
     flush();
     if (over && !count) { lines = []; length = 0; full = false; walk(document.body); flush(); }
     var box = scroller(), left = Math.max(0, box.scrollHeight - box.clientHeight - box.scrollTop);

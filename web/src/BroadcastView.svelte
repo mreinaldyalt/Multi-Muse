@@ -63,7 +63,7 @@
       {#if data.files.length}<ul class="files">{#each data.files.toReversed() as f (f.id)}
         <li><label><input type="checkbox" checked={picked.includes(f.id)} disabled={!picked.includes(f.id) && files.length >= 5} onchange={(e) => (picked = e.currentTarget.checked ? [...picked, f.id] : picked.filter((x) => x !== f.id))} /><span>{f.name}</span></label><span class="soft">{size(f.size)}</span>
           <button class="bare" aria-label="Hapus {f.name}" onclick={() => ask('file/remove', { id: f.id })}>Hapus</button></li>{/each}</ul>
-        <p class="soft">Asisten bisa mengirim berkas ini kalau Anda sebut namanya.</p>{/if}
+        <p class="soft">Asisten bisa mengirim atau mengunggah berkas ini kalau Anda minta. Berkas lain di komputer tidak bisa ia lihat.</p>{/if}
       <div class="send">
         <button class="main" disabled={!text.trim() || !to.length || packing} onclick={() => start(to.map((a) => a.id), text, files.map((f) => f.id))}>Kirim ke {to.length} akun{files.length ? `, ${files.length} lampiran` : ''}</button>
         {#if job?.running}<button onclick={() => ask('broadcast/cancel')}>Hentikan</button><span class="soft">{job.items.filter((i) => i.state === 'sent').length} dari {job.items.length} terkirim{data.waiting ? `, ${data.waiting} broadcast menunggu` : ''}</span>

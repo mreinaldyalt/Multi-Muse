@@ -417,9 +417,19 @@ export class Chrome {
     if (ear) ears.set(targetId, ear)
     else ears.delete(targetId)
   }
+  /** Who answers when a page asks for files, so that no window to pick them in comes up. `picking`: pages where the panel does. */
+  private choosers = new Map<string, (p: { backendNodeId?: number; mode: string }) => void>()
+  readonly picking = new Set<string>()
+  async chooser(targetId: string, take: ((p: { backendNodeId?: number; mode: string }) => void) | null) {
+    const { choosers } = this.has(targetId) ?? this
+    if (take) choosers.set(targetId, take)
+    else choosers.delete(targetId)
+    if (take || !this.picking.has(targetId)) await this.page(targetId, 'Page.setInterceptFileChooserDialog', { enabled: !!take })
+  }
   /** Addresses a page wanted to open in a new tab; see page/popup.js. */
   onHanded: (targetId: string, url: string) => void = () => {}
   private onPage(targetId: string, method: string, params: any) {
+    if (method === 'Page.fileChooserOpened' && this.choosers.has(targetId)) return this.choosers.get(targetId)!(params)
     if (method === 'Fetch.requestPaused') return void this.shared.paused(this, targetId, params)
     if (method === 'Page.javascriptDialogOpening' && params.type === 'prompt' && params.message.startsWith(HANDED)) {
       void this.page(targetId, 'Page.handleJavaScriptDialog', { accept: true }).catch(() => {})

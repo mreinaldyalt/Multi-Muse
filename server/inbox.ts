@@ -2,7 +2,8 @@ import { createHash, randomBytes } from 'node:crypto'
 import { read, type Message } from './chat.ts'
 import { sleep } from './chrome.ts'
 import { Cloud } from './cloud.ts'
-import type { Live, Manager } from './manager.ts'
+import { SCRIPTS, type Live, type Manager, type Probe } from './manager.ts'
+import { Line } from './line.ts'
 import type { InboxView } from './types.ts'
 
 type Seen = { url: string; key: string; ask: string; length: number }
@@ -17,7 +18,7 @@ export const askMark = (text: string) => mark(text.replace(/\s+/g, ' ').trim().s
 type Kept = {
   url: string; push: string
   reads: Record<string, string[]>
-  keys: Record<string, { key: string; linked: boolean }>
+  keys: Record<string, { key: string; linked: boolean; hands?: boolean }>
   seen: Record<string, Seen>
   /** What each assistant has asked an account, as fingerprints: answers to that are the ones it may be waiting for. */
   asked: Record<string, Asked[]>
@@ -28,7 +29,11 @@ type Eye = { from: number; last: string; stable: number; quiet: number; worked: 
 /** So long an account that was asked something is looked at before the others. */
 const HURRY_MS = 10 * 60_000
 const ASKED_MS = 86_400_000
+/** So long an account that is not chosen is looked at for the one answer that was asked for. */
+const WAITED_MS = 2 * 3_600_000
 const SETTLED_MS = 7000
+/** When an assistant waits for it, and the page itself says that Muse is not writing. */
+const SOON_MS = 3000
 const FILE = 'kotak.json'
 
 export type Said = { key: string; ask: string; asked: string; text: string }
@@ -68,6 +73,10 @@ export class Inbox {
   /** Something about an assistant changed: it may have to be connected. */
   onAssign: (boss: string) => void = () => {}
   private m: Manager
+  /** Over which assistants use the browser without writing in their chats. */
+  readonly line = new Line(() => (this.kept && this.busy() ? { url: this.kept.url, push: this.kept.push } : null))
+  /** Whether there is an assistant at all. */
+  busy = () => false
   private cloud: Cloud
   private kept: Kept | null = null
   private step = ''
@@ -89,13 +98,14 @@ export class Inbox {
     this.kept = this.m.store.locked<Kept>(FILE)
     if (this.kept && !(this.kept.reads && this.kept.keys && this.kept.asked)) this.kept = null
     setInterval(() => this.follow(), 2000).unref()
+    this.line.start()
   }
 
   view(): InboxView {
     const { kept } = this
     // Until an account was seen once, what is new in it cannot be told from what is old.
     const fresh = [...new Set(Object.values(kept?.reads ?? {}).flat())].filter((id) => !kept?.seen[id] && !/out|blocked/.test(this.m.store.account(id)?.login ?? 'out'))
-    return { fresh, on: !!kept, step: this.step, reason: this.reason, reads: kept?.reads ?? {}, linked: Object.entries(kept?.keys ?? {}).filter(([, k]) => k.linked).map(([id]) => id) }
+    return { fresh, hands: this.line.up, old: this.line.old, on: !!kept, step: this.step, reason: this.reason, reads: kept?.reads ?? {}, linked: Object.entries(kept?.keys ?? {}).filter(([, k]) => k.linked).map(([id]) => id) }
   }
   private save() { if (this.kept) this.m.store.lock(FILE, this.kept); this.m.onChange() }
 
@@ -146,12 +156,15 @@ export class Inbox {
   /** The address and key an assistant still has to be given, or null when there is nothing to do. */
   async wanting(boss: string): Promise<{ url: string; key: string } | null> {
     const { kept } = this
-    if (!kept?.reads[boss]?.length || kept.keys[boss]?.linked) return null
+    if (!kept || kept.keys[boss]?.linked || (!kept.reads[boss]?.length && !this.line.up)) return null
     if (!kept.keys[boss]) { kept.keys[boss] = { key: randomBytes(32).toString('base64url'), linked: false }; this.synced = false; this.save() }
     await this.sync()
     return { url: kept.url + '/mcp', key: kept.keys[boss].key }
   }
   linked(boss: string) { const its = this.kept?.keys[boss]; if (its) { its.linked = true; this.save() } }
+  /** Connected before there was a browser in the inbox, so it does not know of that yet. */
+  unaware(boss: string) { const its = this.kept?.keys[boss]; return !!its?.linked && !its.hands && this.line.up }
+  aware(boss: string) { const its = this.kept?.keys[boss]; if (its) { its.hands = true; this.save() } }
 
   /** Tells the inbox who may read, by the fingerprints of their keys. */
   private async sync() {
@@ -175,13 +188,15 @@ export class Inbox {
 
   /** An assistant is about to say this to an account. */
   asks(boss: string, ids: string[], text: string) {
-    const { kept } = this, its = ids.filter((id) => kept?.reads[boss]?.includes(id))
+    const { kept } = this, its = ids.filter((id) => kept?.keys[boss]?.linked || kept?.reads[boss]?.includes(id))
     if (!kept || !its.length) return
     for (const id of its) kept.asked[id] = [...(kept.asked[id] ?? []), { by: boss, ask: askMark(text), at: Date.now() }].slice(-30)
     this.save()
   }
 
-  private readers(id: string) { return Object.entries(this.kept?.reads ?? {}).filter(([, ids]) => ids.includes(id)).map(([boss]) => boss) }
+  /** Those it was chosen for, and those that asked it something just now: that answer is theirs in any case. */
+  private readers(id: string) { return [...new Set([...Object.keys(this.kept?.reads ?? {}).filter((boss) => this.chosen(boss, id)), ...this.owed(id, WAITED_MS).map((a) => a.by)])] }
+  private chosen(boss: string, id: string) { return !!this.kept?.reads[boss]?.includes(id) }
 
   /** Never looked at, or something was said to it and its answer may be there by now. */
   private hurry(id: string) {
@@ -199,7 +214,7 @@ export class Inbox {
   private follow() {
     const { m } = this
     if (!m.watching) return
-    for (const id of new Set(Object.values(this.kept?.reads ?? {}).flat())) {
+    for (const id of new Set([...Object.values(this.kept?.reads ?? {}).flat(), ...Object.keys(this.kept?.asked ?? {}).filter((id) => this.readers(id).length)])) {
       const live = m.live.get(id)
       if (live?.phase !== 'awake' || this.following.has(id) || m.store.account(id)?.login !== 'in') continue
       this.following.add(id)
@@ -211,7 +226,7 @@ export class Inbox {
     const { m } = this, look = this.reading(id, live)
     while (m.watching && this.readers(id).length && m.live.get(id) === live && live.phase === 'awake' && m.store.account(id)?.login === 'in' && m.chrome.targets.has(live.tab)) {
       await look()
-      await sleep(2000)
+      await sleep(this.owed(id, HURRY_MS).length ? 700 : 2000)
     }
   }
 
@@ -253,13 +268,15 @@ export class Inbox {
       return false
     }
     if (newest.key !== eye.last) { eye.last = newest.key; eye.stable = eye.quiet = now }
-    if (live.busy || live.waiting) eye.quiet = now
+    const waited = this.owed(id, HURRY_MS).length > 0, probe = waited ? await m.chrome.run<Probe>(live.tab, SCRIPTS.probe).catch(() => null) : null
+    const settled = probe && !probe.busy ? SOON_MS : SETTLED_MS
+    if (live.waiting || (probe ? probe.busy : live.busy)) eye.quiet = now
     // A page that was just loaded fills up bit by bit, and half of it would look like another conversation.
-    if (!eye.ready && now - eye.stable < SETTLED_MS) return true
+    if (!eye.ready && now - eye.stable < settled) return true
     eye.ready = true
     const end = page.messages.findLast((x) => x.role === 'muse' || x.role === 'user'), open = end?.role === 'user' ? askMark(end.text) : ''
     // Once something else was asked an answer is over; the one at the end may still go on.
-    const over = !!open || now - eye.quiet >= SETTLED_MS
+    const over = !!open || now - eye.quiet >= settled
     // Not waited for much longer than an answer takes to begin.
     const more = open ? now - eye.from < 60_000 : !over
     const whole = over ? list : list.slice(0, -1), last = whole.at(-1), seen = this.kept.seen[id]
@@ -277,7 +294,7 @@ export class Inbox {
       }
     }
     for (const said of fresh) {
-      const to = this.readers(id), its = (this.kept?.asked[id] ?? []).filter((a) => a.ask === said.ask)
+      const its = (this.kept?.asked[id] ?? []).filter((a) => a.ask === said.ask), to = this.readers(id).filter((boss) => this.chosen(boss, id) || its.some((a) => a.by === boss))
       if (!to.length) continue
       await this.sync()
       await this.post('/in', { id: `${id}:${said.key}`, account: m.store.account(id)?.name, asked: said.asked, text: said.text, at: Date.now(), to, mine: to.filter((boss) => its.some((a) => a.by === boss)) })

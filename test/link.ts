@@ -13,7 +13,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const sent: { who: string; text: string }[] = [], keys: string[] = [], got: { path: string; key: string; body: any }[] = []
 const body = (req: any) => new Promise<string>((done) => { let b = ''; req.on('data', (d: any) => (b += d)).on('end', () => done(b)) })
 let early = 2
-const box = createServer(async (req, res) => { if (early-- > 0) { res.statusCode = 404; return void res.end() } got.push({ path: req.url!, key: req.headers.authorization ?? '', body: JSON.parse(await body(req)) }); res.end('{}') }).listen(BOX, '127.0.0.1')
+const box = createServer(async (req, res) => { if (req.url === '/hands') { res.statusCode = 404; return void res.end() } if (early-- > 0) { res.statusCode = 404; return void res.end() } got.push({ path: req.url!, key: req.headers.authorization ?? '', body: JSON.parse(await body(req)) }); res.end('{}') }).listen(BOX, '127.0.0.1')
 // Answers "ujar:" with what follows, and a wish for a connector with Muse's card and its two dialogs.
 const site = createServer(async (req, res) => {
   const who = /(?:^|; )session_token=([^;]+)/.exec(req.headers.cookie ?? '')?.[1] ?? '-'
@@ -123,8 +123,9 @@ try {
   assert.equal((await chrome.send('Browser.getWindowForTarget', { targetId: tab })).bounds.windowState, 'minimized', 'jendelanya tidak dimunculkan')
   await say('ujar: MM> chat Dua | tolong ujar: akun lain')
   await until('pesan ke akun yang tidak dipilih', () => sent.some((s) => s.who === 'Dua'), 60)
-  await sleep(9000)
-  assert.equal(inbox().length, 5)
+  const other = await until('balasannya masuk walau akunnya tidak dipilih', () => inbox().find((b) => b.text === 'akun lain'), 60)
+  assert.deepEqual([other.account, other.to, other.mine], ['Dua', [ids[0]], [ids[0]]])
+  assert.equal(inbox().length, 6)
   assert.ok(!sent.some((s) => s.who === 'Bos' && s.text.includes('ini balasannya') && s.text.startsWith('Dari Multi Muse')), 'tidak ada pesan ke chat asisten')
   console.log('ok  tidak ada pesan balasan di chat asisten')
   // More accounts than are ever loaded at once: all are asked, all answers come, and what comes without being asked for too.
@@ -142,7 +143,7 @@ try {
   const phone = await until('balasan yang tidak diminta asisten', () => inbox().find((b) => b.text === 'dari ponsel'), 200)
   assert.equal(phone.account, 'Ramai7'); assert.deepEqual(phone.mine, [])
   await sleep(15_000)
-  assert.equal(inbox().length, 5 + CROWD.length + 1, 'tidak ada yang dobel atau balasan lama')
+  assert.equal(inbox().length, 6 + CROWD.length + 1, 'tidak ada yang dobel atau balasan lama')
   clearInterval(count)
   assert.ok(most <= 4, `paling banyak ${most} halaman sekaligus`)
   console.log(`ok  paling banyak ${most} halaman sekaligus untuk ${CROWD.length + 2} akun`)

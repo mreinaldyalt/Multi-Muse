@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Upload } from './chat.ts'
 import type { Store } from './store.ts'
@@ -17,6 +17,7 @@ export class Files {
     this.store = store
     mkdirSync(join(store.dir, 'berkas'), { recursive: true })
     this.list = store.read<StoredFile[]>('berkas.json') ?? []
+    rmSync(join(store.dir, 'kiriman'), { recursive: true, force: true })
   }
 
   private path(f: StoredFile) { return join(this.store.dir, 'berkas', f.id) }
@@ -53,6 +54,15 @@ export class Files {
     const file = this.list.find((f) => f.name.toLowerCase() === w) ?? (part.length === 1 ? part[0] : undefined)
     if (!file) throw new Error(part.length ? `Ada ${part.length} berkas bernama mirip "${words}"` : `Berkas "${words}" belum ada di halaman Broadcast`)
     return file
+  }
+
+  /** A copy under its own name, for a page to read. It goes again once the page has had time for that. */
+  lend(file: StoredFile): string {
+    const dir = join(this.store.dir, 'kiriman', randomBytes(6).toString('hex')), path = join(dir, file.name.replace(/[\\/:*?"<>|\x00-\x1f]+/g, '-') || 'berkas')
+    mkdirSync(dir, { recursive: true })
+    copyFileSync(this.path(file), path)
+    setTimeout(() => rmSync(dir, { recursive: true, force: true }), 15 * 60_000).unref()
+    return path
   }
 
   load(id: string): Upload {

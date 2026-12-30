@@ -13,13 +13,30 @@ const KEYS: Record<string, [key: string, code: number, text?: string]> = {
   atas: ['ArrowUp', 38], bawah: ['ArrowDown', 40], kiri: ['ArrowLeft', 37], kanan: ['ArrowRight', 39], home: ['Home', 36], end: ['End', 35], pageup: ['PageUp', 33], pagedown: ['PageDown', 34],
 }
 /** Money that goes or things that are gone for good: only right after the user said something, never because of what a page says. */
-const GRAVE = /\b(bayar|beli|checkout|buat pesanan|pesan sekarang|transfer|kirim uang|top ?up|isi saldo|tarik (dana|saldo)|berlangganan|hapus|nonaktifkan|pay|buy|purchase|place order|order now|send money|withdraw|donate|subscribe now|delete|deactivate)\b/i
+const GRAVE = /\b(bayar|beli|checkout|buat pesanan|pesan sekarang|(?<!\b(?:file|data|berkas) )transfer(?! (?:file|data|berkas)\b)|kirim uang|top ?up|isi saldo|tarik (dana|saldo)|berlangganan|hapus|nonaktifkan|pay|buy|purchase|place order|order now|send money|withdraw|donate|subscribe now|delete|deactivate)\b/i
 export const grave = (name: string) => GRAVE.test(name)
 
 /** "50%,30%" of the page as it is in view. */
 export function spotOf(who: string): [number, number] | null {
   const m = /^(\d{1,3}(?:\.\d+)?)\s*%\s*[, ]\s*(\d{1,3}(?:\.\d+)?)\s*%$/.exec(who)
   return m && Number(m[1]) <= 100 && Number(m[2]) <= 100 ? [Number(m[1]) / 100, Number(m[2]) / 100] : null
+}
+
+/** The numbers of what is called this: by the whole name, or else by a part of it. */
+export function byName(text: string, name: string): number[] {
+  const all = [...text.matchAll(/\[(\d+)\] [a-z ]+ "([^"]*)"/g)].map((m) => ({ n: Number(m[1]), name: m[2].toLowerCase() })), w = name.toLowerCase()
+  const whole = all.filter((x) => x.name === w)
+  return [...new Set((whole.length ? whole : all.filter((x) => x.name.includes(w))).map((x) => x.n))]
+}
+
+/** What came and what went, line by line, or all of it when that is hardly more. */
+export function changes(was: string[], now: string[]): string {
+  const less = (a: string[], b: string[]) => { const left = new Map<string, number>(); for (const l of b) left.set(l, (left.get(l) ?? 0) + 1); return a.filter((l) => { const n = left.get(l) ?? 0; if (n) left.set(l, n - 1); return !n }) }
+  const came = less(now, was), went = less(was, now), all = now.join('\n')
+  if (!came.length && !went.length) return '(tidak ada yang berubah sejak tadi)'
+  const again = new Set(came.map((l) => /^\[\d+\]/.exec(l)?.[0]))
+  const text = ['(sama seperti tadi, kecuali:)', ...came.map((l) => '+ ' + l), ...went.filter((l) => !again.has(/^\[\d+\]/.exec(l)?.[0] ?? '-')).map((l) => '- ' + (/^\[\d+\]/.exec(l)?.[0] ?? (l.length > 60 ? l.slice(0, 60) + '…' : l)))].join('\n')
+  return text.length < all.length * 0.6 ? text : all
 }
 
 /**
@@ -35,7 +52,48 @@ export class Hands {
   private leaving = new Set<string>()
   private frames = new Map<string, (data: string) => void>()
 
+  /** What a page wants files for, until it gets them. */
+  private asked = new Map<string, { node: number; many: boolean }>()
+  /** What there is to choose from, in words. */
+  offer: () => string = () => ''
+
   constructor(chrome: Chrome) { this.chrome = chrome }
+
+  /** While an assistant is on a page, that page asks it for files, and not the user with a window of Windows. */
+  async asking<T>(tab: string, work: () => Promise<T>): Promise<T> {
+    if (!this.said.has(tab)) this.said.set(tab, [])
+    for (const t of this.asked.keys()) if (!this.chrome.targets.has(t)) this.asked.delete(t)
+    await this.chrome.chooser(tab, (p) => {
+      if (!p.backendNodeId) return
+      this.asked.set(tab, { node: p.backendNodeId, many: p.mode === 'selectMultiple' })
+      this.said.get(tab)?.push(`Halaman meminta berkas. Jawab dengan MM> unggah | NAMA BERKAS. ${this.offer()}`)
+    })
+    try { return await work() } finally { await this.chrome.chooser(tab, null).catch(() => {}) }
+  }
+
+  /** Gives files to the page: to what asked for them, to what is pressed for it now, or to the only place it has for files. */
+  async give(tab: string, who: string, files: string[]) {
+    const { chrome } = this
+    if (who) {
+      this.asked.delete(tab)
+      const at = await this.thing(tab, who, true)
+      if (at.free) await this.press(tab, at.x, at.y)
+      else await this.ask(tab, 'press', { n: at.n })
+      for (let i = 0; i < 20 && !this.asked.has(tab); i++) await sleep(200)
+      if (!this.asked.has(tab)) throw new Error(`Nomor ${at.n} "${at.name}" tidak meminta berkas. Klik dulu sampai halamannya meminta`)
+      this.said.get(tab)?.pop()
+    }
+    let its = this.asked.get(tab)
+    if (!its) {
+      const { root } = await chrome.page(tab, 'DOM.getDocument', { depth: 0 }), { nodeIds } = await chrome.page(tab, 'DOM.querySelectorAll', { nodeId: root.nodeId, selector: 'input[type=file]:not([disabled])' }) as { nodeIds: number[] }
+      if (nodeIds.length !== 1) throw new Error('Halaman belum meminta berkas. Klik dulu tombol unggahnya')
+      const { node } = await chrome.page(tab, 'DOM.describeNode', { nodeId: nodeIds[0] }) as { node: { backendNodeId: number; attributes?: string[] } }
+      its = { node: node.backendNodeId, many: !!node.attributes?.includes('multiple') }
+    }
+    if (files.length > 1 && !its.many) throw new Error('Halaman ini hanya menerima satu berkas sekali unggah')
+    this.asked.delete(tab)
+    await chrome.page(tab, 'DOM.setFileInputFiles', { files, backendNodeId: its.node }).catch(() => { throw new Error('Tempat unggahnya sudah hilang. Klik lagi tombol unggahnya') })
+  }
 
   private async ask<T>(tab: string, step: string, args: object = {}): Promise<T> {
     for (let i = 0; ; i++) {
@@ -79,23 +137,34 @@ export class Hands {
   /** Waits until a page has stopped changing, though not for ever: some never do. */
   async settle(tab: string, limit = 9000) {
     let last = -1, same = 0
+    const start = Date.now(), usual = this.offs.get(tab) ?? Infinity
     for (let from = Date.now(), began = from; Date.now() - from < limit;) {
       await sleep(350)
       // Until the next page is there, the one before is all there is to see.
       if (this.leaving.has(tab) && Date.now() - began < 40_000) { from = Date.now(); same = 0; continue }
-      const s = await this.ask<{ ready: string; size: number; url: string }>(tab, 'state').catch(() => null)
+      const s = await this.ask<{ ready: string; size: number; url: string; off: number }>(tab, 'state').catch(() => null)
       if (!s || s.ready === 'loading' || s.url === 'about:blank') { same = 0; continue }
       // Feeds move a little all the time.
       same = Math.abs(s.size - last) <= last * 0.01 ? same + 1 : 0
       last = s.size
+      // While it saves something a page often locks its switches; what they say until then is not true any more.
+      if (s.off > usual && Date.now() - start < 6000) continue
       if (same >= (s.ready === 'complete' ? 2 : 5)) return
     }
   }
 
-  async look(tab: string, max = 4500): Promise<Look> {
+  /** How much of a page could not be used before something was done to it. */
+  private offs = new Map<string, number>()
+  private last = new Map<string, { url: string; lines: string[] }>()
+  /** Only what is different from the last time, unless `whole` is asked for or most of it is: what was read before is still known. */
+  async look(tab: string, whole = true, max = 4500): Promise<Look> {
     const seen = await this.ask<Look & { next: number }>(tab, 'look', { next: this.next, max })
     this.next = Math.max(this.next, seen.next)
-    return { ...seen, said: this.said.get(tab)?.splice(0) ?? [] }
+    const lines = seen.text.split('\n'), was = this.last.get(tab)
+    for (const t of this.last.keys()) if (!this.chrome.targets.has(t)) this.last.delete(t)
+    this.last.set(tab, { url: seen.url, lines })
+    const text = !whole && was?.url === seen.url ? changes(was.lines, lines) : seen.text
+    return { ...seen, text, said: this.said.get(tab)?.splice(0) ?? [] }
   }
 
   /** `taken`: the page is ours for now, see `take`. */
@@ -123,15 +192,30 @@ export class Hands {
     await this.chrome.page(tab, 'Input.dispatchMouseEvent', { ...at, type: 'mouseReleased', buttons: 0 })
   }
 
+  /** The number of what has this name, so that a known way through menus can be asked for at once. Waits a little for a menu to open. */
+  private async called(tab: string, who: string): Promise<number> {
+    const name = who.replace(/^["'“]|["'”]$/g, '').trim()
+    if (!name) throw new Error('Tulis nomor atau nama tombolnya')
+    for (const from = Date.now(); ; await sleep(400)) {
+      const seen = await this.ask<Look & { next: number }>(tab, 'look', { next: this.next, max: 30_000 })
+      this.next = Math.max(this.next, seen.next)
+      const hits = byName(seen.text, name)
+      if (hits.length === 1) return hits[0]
+      if (hits.length > 1) throw new Error(`Ada ${hits.length} yang bernama "${name}": nomor ${hits.slice(0, 8).join(', ')}. Pilih nomornya`)
+      if (Date.now() - from > 4000) throw new Error(`"${name}" tidak ada di halaman`)
+    }
+  }
+
   private async thing(tab: string, who: string, use: boolean): Promise<Found & { n: number }> {
-    const n = Number(/^\[?(\d+)\]?$/.exec(who)?.[1])
-    if (!n) throw new Error(`"${who}" bukan nomor dari halaman`)
+    const n = Number(/^\[?(\d+)\]?$/.exec(who)?.[1]) || await this.called(tab, who)
     const args = { n, use }
     let at = await this.ask<Found>(tab, 'find', args)
     if (at.gone) throw new Error(`Nomor ${n} sudah tidak ada di halaman`)
     // It may just have been scrolled to, with the page still moving.
     await sleep(120)
     at = await this.ask<Found>(tab, 'find', args)
+    if (at.gone) throw new Error(`Nomor ${n} sudah tidak ada di halaman`)
+    for (const from = Date.now(); at.off && !at.gone && Date.now() - from < 5000;) { await sleep(300); at = await this.ask<Found>(tab, 'find', args) }
     if (at.gone) throw new Error(`Nomor ${n} sudah tidak ada di halaman`)
     if (at.off) throw new Error(`Nomor ${n} "${at.name}" sedang tidak bisa dipakai`)
     return { ...at, n }
@@ -140,6 +224,8 @@ export class Hands {
   /** `trusted`: the user has just asked, so also what cannot be undone may be pressed. */
   async act(tab: string, step: Step, who: string, text: string, trusted: boolean): Promise<void> {
     const { chrome } = this
+    this.offs.delete(tab)
+    if (step === 'klik' || step === 'tekan') await this.ask<{ off: number }>(tab, 'state').then((s) => this.offs.set(tab, s.off), () => {})
     const careful = (name: string) => { if (!trusted && grave(name)) throw new Error(`"${name}" menyangkut uang atau penghapusan. Tanyakan dulu ke pengguna, lalu ulangi setelah dijawab`) }
     if (step === 'klik') {
       const spot = spotOf(who)
@@ -150,7 +236,6 @@ export class Hands {
       }
       const at = await this.thing(tab, who, true)
       careful(at.name)
-      if (at.kind === 'berkas') throw new Error('Memilih berkas hanya bisa dilakukan pengguna')
       // Something lies over it, often an empty layer of the site's own.
       if (at.free) await this.press(tab, at.x, at.y)
       else await this.ask(tab, 'press', { n: at.n })

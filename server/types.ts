@@ -67,7 +67,7 @@ export type Assistant = { account: string; job: string; team: string; open: bool
 
 /** The inbox online: what is being done to set it up, why that failed, whose answers each assistant gets, and which of them are connected. */
 /** `fresh`: chosen, but not looked at yet. */
-export type InboxView = { fresh: string[]; on: boolean; step: string; reason: string; reads: Record<string, string[]>; linked: string[] }
+export type InboxView = { fresh: string[]; hands: boolean; old: boolean; on: boolean; step: string; reason: string; reads: Record<string, string[]>; linked: string[] }
 
 /** The tabs of the browser in the panel; `by` is the account of the assistant that works in one. */
 export type WebState = { active: string; tabs: { id: string; url: string; title: string; by?: string }[] }

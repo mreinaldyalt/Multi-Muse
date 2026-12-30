@@ -16,6 +16,7 @@ const tool = async (key, name, args) => (await (await call('/mcp', key, { jsonrp
 const ok = (what, yes) => { console.log(yes ? 'ok ' : 'GAGAL', what); if (!yes) process.exitCode = 1 }
 const readers = (...ids) => ({ readers: ids.map((id) => ({ id, hash: createHash('sha256').update('kunci-' + id).digest('hex') })) })
 const put = async (id, text, to, mine = to) => (await (await call('/in', 'isi', { id, account: 'Satu', asked: 'soal kopi', text, at: Date.now(), to, mine })).json()).fresh
+const { Line } = await import('../server/line.ts')
 try {
   let up = false
   for (let i = 0; i < 60 && !up; i++) { await new Promise((r) => setTimeout(r, 500)); up = await fetch(U).then((r) => r.status === 404, () => false) }
@@ -24,7 +25,7 @@ try {
   ok('daftar pembaca', (await call('/readers', 'isi', readers('a', 'b'))).status === 200)
   ok('kunci pembaca tidak bisa mengisi atau menambah pembaca', (await call('/in', 'kunci-a', {})).status === 401 && (await call('/readers', 'kunci-a', readers('x'))).status === 401)
   ok('kunci pengisi tidak bisa membaca', (await call('/mcp', 'isi', {})).status === 401)
-  ok('alat', (await (await call('/mcp', 'kunci-a', { jsonrpc: '2.0', id: 1, method: 'tools/list' })).json()).result.tools.length === 4)
+  ok('alat', (await (await call('/mcp', 'kunci-a', { jsonrpc: '2.0', id: 1, method: 'tools/list' })).json()).result.tools.length === 6)
   ok('masuk sekali', await put('1', 'untuk a', ['a']) === true && await put('1', 'untuk a', ['a']) === false)
   ok('bukan untuk b', (await tool('kunci-b', 'balasan_baru')).startsWith('Tidak') && (await tool('kunci-b', 'cari_pesan', { akun: 'Satu' })).startsWith('Tidak'))
   ok('a membaca sekali', (await tool('kunci-a', 'balasan_baru')).includes('untuk a') && (await tool('kunci-a', 'balasan_baru')).startsWith('Tidak'))
@@ -43,9 +44,23 @@ try {
   setTimeout(() => put('6', 'harga naik', ['a'], []), 2500)
   const heard = await topic
   ok('pemantau topik hanya bangun untuk yang cocok', heard.includes('harga naik') && !heard.includes('cuaca') && Date.now() - at >= 2400)
+  // The way back: what an assistant asks for is done here, and only for one that may.
+  ok('komputer belum tersambung', (await tool('kunci-a', 'browser', { langkah: 'klik 1' })).includes('tidak menyala'))
+  ok('jalur baliknya terkunci', (await fetch(U + '/hands', { headers: { authorization: 'Bearer kunci-a' } })).status === 401)
+  const done = [], line = new Line(() => ({ url: U, push: 'isi' }))
+  line.onAsk = async (who, steps) => { done.push([who, steps]); if (steps === 'rusak') throw new Error('sengaja'); return { text: 'hasil ' + steps, image: steps === 'gambar' ? { name: 'x', type: 'image/jpeg', data: 'A'.repeat(400_000) } : null } }
+  line.start()
+  for (let i = 0; i < 50 && !line.up; i++) await new Promise((r) => setTimeout(r, 100))
+  const t0 = Date.now(), said = await tool('kunci-a', 'browser', { langkah: 'klik 1' })
+  ok(`dikerjakan di komputer dan langsung dijawab (${Date.now() - t0} ms)`, said === 'hasil klik 1' && done[0].join() === 'a,klik 1')
+  const seen = (await (await call('/mcp', 'kunci-b', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'browser', arguments: { langkah: 'gambar' } } })).json()).result.content
+  ok('gambar ikut', seen[1].type === 'image' && seen[1].data.length === 400_000 && done[1][0] === 'b')
+  ok('kegagalan dikabarkan', (await tool('kunci-a', 'browser', { langkah: 'rusak' })) === 'Gagal: sengaja')
+  ok('dua asisten bersamaan tidak tertukar', (await Promise.all(['a', 'b'].map((k) => tool('kunci-' + k, 'browser', { langkah: 'dari ' + k })))).join() === 'hasil dari a,hasil dari b')
   await call('/readers', 'isi', readers('a'))
   ok('pembaca yang dicabut ditolak', (await call('/mcp', 'kunci-b', {})).status === 401)
 } catch (e) { console.log(e.message); process.exitCode = 1 }
 try { execSync(`taskkill /pid ${dev.pid} /t /f`, { stdio: 'ignore' }) } catch {}
 await new Promise((r) => setTimeout(r, 500))
 rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 })
+process.exit()

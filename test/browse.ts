@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Chrome } from '../server/chrome.ts'
 
-// Parts that do not need each other: "1" for forms and scrolling, "2" for new windows, pictures and Muse itself, "3" for tabs, "4" for messages lost on a bad line.
+// Parts that do not need each other: "1" for forms and scrolling, "2" for new windows, pictures and Muse itself, "3" for tabs, "4" for messages lost on a bad line, "5" for files.
 const PART = Number(process.argv[2]) || 1, SITE = 7794 + PART * 2, PORT = SITE - 1, HOME = `http://localhost:${PORT}`
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const sent: { who: string; text: string; file: string }[] = []
@@ -24,7 +24,8 @@ const site = createServer((req, res) => {
     const pages: Record<string, string> = {
       '/': `<form action=/masuk><label>Email <input name=email></label><input type=password name=sandi placeholder="Kata sandi"><select name=kota><option>Medan<option>Bandung</select><button>Masuk</button></form>`,
       '/masuk': `<h1>Beranda ${url.searchParams.get('email')}</h1><a href=/baru target=_blank>Artikel baru</a><a href=/lambat>Lambat</a><button onclick="window.open('/jendela','j','width=300,height=300')">Jendela</button><button onclick="document.title='TERHAPUS'">Hapus akun</button><button onclick="document.title=confirm('Yakin?')">Tanya</button><div id=feed></div><script>let n=0;const add=()=>{for(let i=0;i<20;i++){const p=document.createElement('p');p.style.height='80px';p.textContent='Kiriman '+ ++n;feed.append(p)}};add();onscroll=()=>{if(scrollY+innerHeight>document.body.scrollHeight-300)add()}</script>`,
-      '/baru': `<h1>Isi artikel</h1><a href=http://127.0.0.1:${SITE}/>Rahasia</a>`, '/jendela': '<h1>Isi jendela</h1>', '/saya': '<title>Halaman saya</title><h1>Milik pengguna</h1>',
+      '/baru': `<h1>Isi artikel</h1><a href=http://127.0.0.1:${SITE}/>Rahasia</a>`, '/jendela': '<h1>Isi jendela</h1>',
+      '/unggah': `<input type=file id=a hidden multiple><button onclick="a.click()">Pilih foto</button><label>Dokumen <input type=file id=b></label><p id=k></p><script>for(const f of [a,b])f.onchange=async()=>{k.innerText=f.id+' '+(await Promise.all([...f.files].map(async x=>x.name+'='+await x.text()))).join(' & ')}</script>`, '/saya': '<title>Halaman saya</title><h1>Milik pengguna</h1>',
     }
     return void res.end(pages[url.pathname] ?? '')
   }
@@ -80,6 +81,7 @@ try {
     writeFileSync(join(data, 'import', id + '.json'), JSON.stringify([{ domain: '127.0.0.1', name: 'session_token', value: name, path: '/', secure: false, httpOnly: true, hostOnly: true }]))
     ids.push(id)
   }
+  for (const [name, text] of [['catatan kerja.txt', 'isi catatan'], ['foto.png', 'isi foto']]) await call('file/add', { name, type: '', data: Buffer.from(text).toString('base64') })
   await call('web/go', { to: 'http://contoh.test/saya' })
   await call('assistant/save', { id: ids[0] })
   await call('assistant/open', { id: ids[0] })
@@ -122,13 +124,33 @@ try {
   p = await does('halaman di komputer sendiri ditolak', `MM> klik ${no(p, 'Rahasia')}`)
   assert.match(p, /tidak bisa dipakai asisten/)
   p = await does('layar akun lain', 'MM> layar Satu')
+  await does('unggah ke Muse akun lain', 'MM> unggah | catatan')
+  assert.match(results().at(-1)!.text, /catatan kerja\.txt/)
+  assert.ok(/catatan kerja\.txt sudah dipilihkan/.test(results().at(-1)!.text), results().at(-1)!.text)
   p = await does('menu Muse', `MM> klik ${no(p, 'Setelan')}`)
   assert.ok(/"Bahasa"/.test(p) && !p.includes('Pesan lama'), 'hanya yang tampil di atas')
   assert.equal(sent.filter((s) => s.who === 'Satu').length, 0)
   p = await does('nomor yang salah dikabarkan', 'MM> klik 9999')
   assert.match(p, /Nomor 9999 sudah tidak ada/)
-  p = await does('halaman pengguna', 'MM> browser')
+  p = await does('browser tanpa alamat tetap di akunnya', 'MM> browser')
+  assert.match(p, /\[Muse akun Satu\]/); assert.doesNotMatch(p, /Milik pengguna/)
+  p = await does('halaman pengguna', 'MM> tab 1')
   assert.match(p, /Milik pengguna/)
+  await kept()
+  } else if (PART === 5) {
+  // Files: no window to pick them in, whichever way the page asks for them.
+  p = await does('halaman unggah', 'MM> browser http://contoh.test/unggah')
+  const photo = no(p, 'Pilih foto'), paper = no(p, 'Dokumen')
+  p = await does('klik tombol unggah', `MM> klik ${photo}`)
+  assert.ok(/Halaman meminta berkas/.test(p) && /"catatan kerja\.txt"/.test(p), p)
+  p = await does('dua berkas sekaligus', 'MM> unggah | catatan, foto.png')
+  assert.match(p, /a catatan kerja\.txt=isi catatan & foto\.png=isi foto/)
+  p = await does('langsung ke kolom berkas', `MM> unggah ${paper} | foto`)
+  assert.match(p, /b foto\.png=isi foto/)
+  p = await does('berkas yang tidak ada', `MM> unggah ${paper} | rahasia.txt`)
+  assert.match(p, /"rahasia\.txt" belum ada/)
+  p = await does('daftar berkas', 'MM> berkas')
+  assert.match(p, /Berkas yang ada: "foto\.png" \(\d+ B\), "catatan kerja\.txt" \(\d+ B\)/)
   await kept()
   } else if (PART === 4) {
   // The user's own words, then an order that goes to another account, then one that is open in the panel.

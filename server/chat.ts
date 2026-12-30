@@ -97,8 +97,8 @@ export async function reachedMuse(m: Manager, live: Live, text: string): Promise
 
 /** Waits for a sign that Muse has the message, on a slow line longer; false when it says it does not. */
 async function confirmed(m: Manager, live: Live, needle: string, cancelled: () => boolean): Promise<boolean> {
-  for (let i = 0; i < 25 && !cancelled(); i++) {
-    await sleep(1000)
+  for (let i = 0; i < 25 && !cancelled(); i += 0.5) {
+    await sleep(500)
     const probe = await m.chrome.run<Probe>(live.tab, SCRIPTS.probe).catch(() => null)
     if (probe?.lost) return false
     if ((await read(m, live, needle.slice(0, 70)))?.reply) return true

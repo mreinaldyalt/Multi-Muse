@@ -1,5 +1,23 @@
 # Perubahan
 
+## 1.5.1
+
+- Asisten selalu diberi tahu bila perintahnya gagal, beserta alasannya. Broadcast melaporkan hasil tiap akun: terkirim atau tidak, dan kenapa.
+- Perintah yang sama berhenti diulang setelah dua kali gagal, dan asisten diminta melapor ke Anda.
+- Tiap hasil menyebut tempatnya, misalnya "Muse akun A" atau "Browser tab 1", sehingga asisten tidak keliru memakai halaman lain.
+- Balasan dari akun yang disuruh asisten masuk sendiri, juga bila akun itu tidak dipilih di Sinkronisasi, dan lebih cepat sampai.
+- Nama berkas yang salah dijawab dengan daftar berkas yang tersedia.
+- Lebih hemat dan lebih cepat: hanya bagian halaman yang berubah yang dikirim, tombol bisa diklik dengan namanya, dan beberapa langkah bisa dikerjakan dalam satu panggilan.
+- Sakelar yang sedang disimpan situsnya ditunggu sampai selesai, jadi keadaannya dilaporkan dengan benar.
+- "File transfer (FTP)" tidak lagi dikira kirim uang sehingga kliknya ditahan.
+
+## 1.5.0
+
+- Asisten yang tersambung lewat Sinkronisasi bekerja langsung, tanpa menulis baris perintah di chat: menyuruh akun lain, memakai menu Browser, dan memakai halaman Muse akun lain. Chatnya bersih dan tiap langkah lebih cepat.
+- Yang sudah memakai Sinkronisasi perlu menekan **Perbarui** sekali di menu itu, lalu Authorize di Cloudflare. Pilihan akun dan kuncinya tetap.
+- Asisten bisa mengunggah berkas ke situs dan ke halaman Muse akun lain. Jendela pilih berkas Windows tidak muncul lagi saat asisten menekan tombol unggah.
+- Yang bisa diunggah hanya berkas yang sudah Anda tambahkan di halaman Broadcast. Berkas lain di komputer tidak bisa dilihat asisten.
+
 ## 1.4.1
 
 - Halaman yang masih dimuat tidak lagi muncul menimpa menu lain setelah Browser atau akun Muse ditinggalkan.

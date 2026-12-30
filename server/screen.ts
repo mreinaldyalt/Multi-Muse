@@ -102,12 +102,14 @@ export class Screens {
     this.unfilm(s)
     s.turn++
     void this.m.chrome.page(s.tab, 'Page.stopScreencast').catch(() => {})
+    this.m.chrome.picking.delete(s.tab)
     void this.m.chrome.page(s.tab, 'Page.setInterceptFileChooserDialog', { enabled: false }).catch(() => {})
   }
 
   private async turnTo(id: string, s: Screen, tab: string) {
     const { chrome } = this.m
     if (tab !== s.tab) {
+      chrome.picking.delete(s.tab)
       chrome.listen(s.tab, null)
       await chrome.page(s.tab, 'Page.stopScreencast').catch(() => {})
     }
@@ -133,6 +135,7 @@ export class Screens {
       }
     })
     await chrome.page(tab, 'Page.enable')
+    chrome.picking.add(tab)
     await chrome.page(tab, 'Page.setInterceptFileChooserDialog', { enabled: true })
     await this.m.fitTab(s.live, tab)
     if (turn !== s.turn) return

@@ -11,27 +11,30 @@ export class Tasks {
   private m: Manager
   private files: Files
   private cancelled = false
-  private queue: { by?: string; start: () => void }[] = []
+  private queue: { by?: string; start: () => void; drop: () => void }[] = []
   onDone: (text: string, bad: boolean) => void = () => {}
 
   constructor(m: Manager, files: Files) { this.m = m; this.files = files }
 
   get waiting() { return this.queue.length }
 
-  /** Several accounts at a time, as memory allows. One given while another is running comes after it. */
-  startBroadcast(ids: string[], text: string, fileIds: string[] = [], by?: string) {
+  /** Several accounts at a time, as memory allows. One given while another is running comes after it. Gives how it ended, account by account. */
+  startBroadcast(ids: string[], text: string, fileIds: string[] = [], by?: string): Promise<Broadcast> {
     const known = ids.filter((id) => this.m.store.account(id))
     if (!text.trim() || !known.length) throw new Error('Tulis pesan dan pilih minimal satu akun')
     if (fileIds.length > 5) throw new Error('Paling banyak lima lampiran')
     const files = fileIds.map((id) => this.files.load(id))
     const job: Broadcast = { id: Date.now(), text, files: files.map((f) => f.name), by, running: true, items: known.map((id) => ({ id, state: 'queued' })) }
-    const start = () => this.send(job, files)
-    if (this.broadcast?.running) this.queue.push({ by, start })
+    let end = () => {}
+    const done = new Promise<Broadcast>((ok) => { end = () => ok(job) }), start = () => this.send(job, files, end)
+    const drop = () => { for (const i of job.items) i.state = 'cancelled'; job.running = false; end() }
+    if (this.broadcast?.running) this.queue.push({ by, start, drop })
     else start()
     this.m.onChange()
+    return done
   }
 
-  private send(job: Broadcast, files: ReturnType<Files['load']>[]) {
+  private send(job: Broadcast, files: ReturnType<Files['load']>[], end: () => void) {
     const { text } = job
     this.broadcast = job
     this.cancelled = false
@@ -52,6 +55,7 @@ export class Tasks {
     }
     void Promise.all(Array.from({ length: this.m.store.settings.atOnce ? this.m.room() : Math.max(2, this.m.room()) }, (_, i) => sleep(i * 700).then(worker))).then(() => {
       job.running = false
+      end()
       const sent = job.items.filter((i) => i.state === 'sent').length
       const said = `Broadcast: ${sent} dari ${job.items.length} akun terkirim`
       this.m.store.note({ kind: 'broadcast', text: said, detail: text.slice(0, 300) })
@@ -86,6 +90,7 @@ export class Tasks {
 
   /** Everything, or only what one assistant started. */
   cancelBroadcast(by?: string) {
+    for (const q of this.queue) if (!by || q.by === by) q.drop()
     this.queue = this.queue.filter((q) => by && q.by !== by)
     if (!by || this.broadcast?.by === by) this.cancelled = true
     this.m.onChange()

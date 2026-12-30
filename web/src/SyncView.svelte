@@ -20,8 +20,8 @@
 <section class="view">
   <h1>Sinkronisasi</h1>
   <dl>
-    <dt>Untuk apa?</dt><dd>Supaya asisten bisa membaca balasan akun lain sendiri, seperti konektor Gmail. Tanpa ini, isi chat akun lain harus dikirim dulu ke chat asisten.</dd>
-    <dt>Kenapa wajib?</dt><dd>Asisten berjalan di server Muse dan tidak bisa melihat komputer Anda. Cloudflare menjadi kotak surat di antara keduanya. Kalau asisten cukup mengirim pesan saja, langkah ini boleh dilewati.</dd>
+    <dt>Untuk apa?</dt><dd>Supaya asisten bisa bekerja langsung dan membaca balasan akun lain sendiri, seperti konektor Gmail. Tanpa ini, perintah dan hasilnya memenuhi chat asisten.</dd>
+    <dt>Kenapa wajib?</dt><dd>Asisten berjalan di server Muse dan tidak bisa melihat komputer Anda. Cloudflare menjadi kotak surat di antara keduanya. Tanpa ini asisten tetap jalan, tetapi lebih lambat dan lebih boros.</dd>
     <dt>Boros kuota?</dt><dd>Tidak. Balasan hanya disimpan, dan baru memakai kuota saat asisten membukanya.</dd>
   </dl>
 
@@ -30,6 +30,10 @@
       <small role="status">{box.step || box.reason || (box.on ? 'Cukup sekali, berlaku untuk semua asisten' : 'Gratis dan cukup sekali. Tekan Sambungkan, lalu klik Authorize di browser')}</small></span>
     <span class="pair">{#if box.on}{#if leaving}<button onclick={() => { leaving = false; ask('inbox/disconnect') }}>Ya, putuskan</button><button onclick={() => (leaving = false)}>Batal</button>{:else}<button disabled={!!box.step} onclick={() => (leaving = true)}>Putuskan</button>{/if}
       {:else}<a href="https://dash.cloudflare.com/sign-up" target="_blank" rel="noreferrer">Belum punya akun</a><button class="main" disabled={!!box.step} onclick={() => ask('inbox/connect')}>Sambungkan</button>{/if}</span></div>
+
+  {#if box.on && rows.length}<div class="row"><span><b>Perintah tanpa baris kode di chat</b>
+      <small role="status">{box.step ? 'Sedang diperbarui' : box.hands ? 'Aktif. Asisten langsung mengerjakan, tanpa menulis MM> di chat' : box.old ? 'Perlu diperbarui sekali. Tekan Perbarui, lalu klik Authorize di browser. Pilihan akun dan kuncinya tetap' : 'Menyambungkan'}</small></span>
+    {#if box.old && !box.step}<button class="main" onclick={() => ask('inbox/connect')}>Perbarui</button>{/if}</div>{/if}
 
   <h2>2. Pilih akun yang dibaca tiap asisten</h2>
   {#if !box.on}<p class="soft">Bisa dipilih setelah Cloudflare terhubung.</p>

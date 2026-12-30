@@ -78,7 +78,7 @@ Suruh seperti biasa, misalnya "buka detik.com, gulir, lalu ringkas beritanya" at
 - Isi halaman web tidak bisa membuat asisten mengatur akun atau membuka situs lain yang tidak Anda sebut. Tombol yang
   menyangkut uang atau penghapusan baru ditekan setelah Anda menjawab. Halaman jahat tetap bisa mencoba mengecohnya, jadi
   hindari tugas di situs yang tidak Anda percaya selagi login ke akun penting.
-- Memilih berkas untuk diunggah ke situs belum bisa.
+- Asisten bisa mengunggah berkas ke situs atau ke Muse akun lain. Tambahkan dulu berkasnya di halaman **Broadcast** (tombol lampiran), lalu suruh, misalnya "unggah catatan.pdf ke situs itu". Berkas lain di komputer tidak bisa ia lihat atau ambil.
 
 **Buka browser** di halaman yang sama memakai extension resmi "Muse from Meta" di jendela Chrome akun itu, supaya Muse bisa
 memakai situs web. Extension menolak alamat lokal, jadi tidak bisa membuka Multi Muse.
@@ -91,6 +91,7 @@ Lalu pilih, per asisten, akun mana yang balasannya boleh ia baca. Sisanya dikerj
 - Balasan ditaruh di kotak di akun Cloudflare Anda sendiri, dan asisten mengambilnya lewat konektor. Yang lebih lama dari 7 hari dihapus saat ada balasan baru.
 - Semua balasan dari akun yang dipilih tersimpan di kotak, termasuk dari obrolan Anda langsung dengan akun itu. Menyimpannya tidak memakai kuota.
 - Asisten membukanya saat Anda minta, misalnya "cek balasan akun3 soal jadwal". Untuk terus mengawasi, minta "pantau akun3 soal jadwal"; ia dibangunkan hanya kalau ada yang cocok.
+- Setelah tersambung, asisten juga menerima alat untuk menyuruh akun lain dan memakai browser langsung, jadi tidak ada baris `MM>` di chatnya. Chat asisten harus terbuka di program ini. Setelah membaca halaman web, ia hanya bisa mengirim pesan ke akun yang Anda sebut namanya.
 - Jumlah akun tidak dibatasi. Akun ditengok bergiliran di latar bersama giliran auto approve, hanya beberapa sekaligus sesuai RAM yang kosong. Akun yang baru disuruh asisten didahulukan, dan akun yang sedang terbuka dibaca langsung. Komputer harus tetap menyala.
 - Kunci dibuat di komputer Anda, berbeda untuk tiap asisten, dan tersimpan terkunci di `data/`. Kunci tidak ada di unduhan program ini.
 - **Putuskan** hanya berlaku di program ini. Kotaknya bisa dihapus di dashboard Cloudflare, bernama `multi-muse-kotak`.

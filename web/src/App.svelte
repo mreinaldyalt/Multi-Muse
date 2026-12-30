@@ -84,6 +84,10 @@
     <div class="ready" role="status"><span>{blocked || `Versi ${update.next} siap dipakai${panel.data.settings.updateRestart ? '. Dimulai ulang sendiri saat komputer tidak dipakai' : ''}`}</span>
       <button class="main" onclick={() => restart(!!blocked)}>{blocked ? 'Tetap mulai ulang' : 'Mulai ulang'}</button><button class="bare" onclick={() => { later = update!.next!; blocked = '' }}>Nanti</button></div>
   {/if}
+  {#if panel.online && panel.data?.inbox.old && update?.phase !== 'ready' && view !== 'sinkronisasi'}
+    <div class="ready" role="status"><span>{panel.data.inbox.step || 'Asisten masih menulis baris MM> di chat. Perbarui sekali supaya ia bekerja langsung dan hemat kuota'}</span>
+      {#if !panel.data.inbox.step}<a href="#sinkronisasi">Buka Sinkronisasi</a>{/if}</div>
+  {/if}
   <main>
     {#if panel.data}
       {#if view === 'muse'}<Workspace data={panel.data} id={shown} onimport={() => importer.show()} />

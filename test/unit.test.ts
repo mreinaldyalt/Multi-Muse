@@ -1,3 +1,5 @@
+import { byName, changes } from '../server/hands.ts'
+import { commands, mayStill } from '../server/assistant.ts'
 import { answers, askMark, since } from '../server/inbox.ts'
 import { Orders } from '../server/assistant.ts'
 import assert from 'node:assert/strict'
@@ -201,6 +203,7 @@ test('an assistant on a web page may go on there and do nothing else', async () 
   for (const w of ['tambah tab baru, buka x.com', 'buka dua tab: a dan b', 'buka itu di tab lain']) assert.ok(wantsTab(w), w)
   for (const w of ['buka x.com', 'jangan tambah tab', 'pindah ke tab detik']) assert.ok(!wantsTab(w), w)
   assert.ok(grave('Hapus akun') && grave('Pay now') && !grave('Masuk') && !grave('Paypal'))
+  assert.ok(grave('Transfer') && grave('Konfirmasi transfer') && !grave('File transfer (FTP)') && !grave('Transfer data'))
   assert.deepEqual([spotOf('50%,30%'), spotOf('120%,3%'), spotOf('12')], [[0.5, 0.3], null, null])
 })
 
@@ -254,4 +257,42 @@ test('choosing accounts: what is typed narrows the list, and all of it means onl
   assert.equal(names('').length, 6)
   assert.deepEqual(names('zz'), [])
   assert.deepEqual(addAll(['Citra', 'Budi'], find(list, 'budi')), ['Citra', 'Budi', 'budi 2', 'Pak Budi'])
+})
+
+test('orders through the connector: a page cannot send an assistant to accounts the user did not name', async () => {
+  const { mayStill } = await import('../server/assistant.ts'), order = (verb: any, who = '') => ({ verb, who, text: 'x' })
+  assert.ok(mayStill(order('hapus', 'Budi'), '', ''))
+  assert.ok(mayStill(order('chat', 'Budi'), 'page', 'buka situs itu lalu kirim hasilnya ke budi.'))
+  assert.ok(!mayStill(order('chat', 'Budi, Ani'), 'page', 'kirim ke Budi'))
+  assert.ok(!mayStill(order('chat', 'Bud'), 'page', 'kirim ke Budi'))
+  assert.ok(!mayStill(order('chat', ''), 'page', 'kirim ke Budi'))
+  assert.ok(!mayStill(order('broadcast', 'semua'), 'page', 'kirim ke semua'))
+  assert.ok(mayStill(order('chat', 'Ani'), 'account', '') && !mayStill(order('hapus', 'Ani'), 'account', 'hapus Ani'))
+})
+
+test('dari halaman yang sama hanya perubahannya yang dikirim', () => {
+  const was = ['Judul', ...Array.from({ length: 40 }, (_, i) => `[${i + 1}] tombol "Baris ${i + 1}"`)]
+  assert.match(changes(was, was), /tidak ada yang berubah/)
+  const now = [...was.slice(0, 5), '[90] tombol "Baru"', ...was.slice(6)], text = changes(was, now)
+  assert.equal(text, '(sama seperti tadi, kecuali:)\n+ [90] tombol "Baru"\n- [5]')
+  assert.equal(changes(was, ['Halaman lain']), 'Halaman lain')
+  assert.equal(changes(was, was.map((l) => l.startsWith('[7]') ? l + ' (aktif)' : l)), '(sama seperti tadi, kecuali:)\n+ [7] tombol "Baris 7" (aktif)')
+})
+
+test('sesudah membaca halaman hanya akun yang disebut pengguna yang boleh dikirimi', () => {
+  const [one, many, all, gone] = commands('MM> chat Budi | hai\nMM> broadcast Budi, Siti + a.pdf | hai\nMM> broadcast semua | hai\nMM> hapus Budi')
+  assert.ok(mayStill(one, 'page', 'chat ke budi ya\nlanjut'))
+  assert.ok(!mayStill(one, 'page', 'lanjut'))
+  assert.ok(!mayStill(many, 'page', 'chat ke Budi'))
+  assert.ok(mayStill(many, 'page', 'chat ke Budi dan Siti'))
+  assert.ok(!mayStill(all, 'page', 'kirim ke semua'))
+  assert.ok(!mayStill(gone, 'page', 'hapus Budi'))
+})
+
+test('tombol bisa disebut dengan namanya', () => {
+  const page = '[1] tombol "Settings"\n[2] tombol "Settings lain" [3] centang "File transfer (FTP)" (tidak aktif)\n[4] tautan "Buka"\n[5] tautan "buka"'
+  assert.deepEqual(byName(page, 'settings'), [1])
+  assert.deepEqual(byName(page, 'ftp'), [3])
+  assert.deepEqual(byName(page, 'Buka'), [4, 5])
+  assert.deepEqual(byName(page, 'tidak ada'), [])
 })

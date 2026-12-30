@@ -59,6 +59,14 @@ const web = new Web(manager, HOME)
 const inbox = new Inbox(manager)
 assistants.inbox = inbox
 inbox.onAssign = (id) => assistants.connect(id)
+inbox.busy = () => assistants.view().length > 0
+inbox.line.onAsk = async (who, steps) => {
+  const from = Date.now(), verbs = steps.split('\n').map((l) => l.trim().split(/\s/)[0]).join('+')
+  // What each call costs, without what was in it.
+  const cost = (n: number, what: string) => console.log(`${new Date(from).toLocaleTimeString('id-ID')} ${verbs.slice(0, 80)}: ${((Date.now() - from) / 1000).toFixed(1)} dtk, ${n} huruf${what}`)
+  try { const got = await assistants.direct(who, steps); cost(got.text.length, got.image ? ' + gambar' : ''); return got } catch (e) { cost((e as Error).message.length, ' (gagal)'); throw e }
+}
+inbox.line.onChange = () => { push(); if (inbox.line.up) for (const a of assistants.view()) assistants.connect(a.account) }
 assistants.web = web
 // A message that got lost in an account that is open is sent again, once for each time.
 const saving = new Set<string>()
