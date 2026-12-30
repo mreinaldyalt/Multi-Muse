@@ -938,7 +938,7 @@ export class Manager {
     const tab = this.guardTab()
     const behind = this.ghosts.size > 0 || this.lookers > 0 || this.measuring.size > 0 || (this.watching && this.watched().length > 0)
     if (behind) this.behindAt = Date.now()
-    else if (Date.now() - this.behindAt > 180_000 && this.behindAt) { this.behindAt = 0; void this.chrome.endBehind() }
+    else if (Date.now() - this.behindAt > Number(process.env.MM_IDLE ?? 180_000) && this.behindAt) { this.behindAt = 0; void this.chrome.endBehind() }
     const needed = [...this.ghosts.values(), ...this.live.values()].some((l) => l.space && !l.host)
     this.guardIdle = tab && !needed ? this.guardIdle + 1 : 0
     if (tab && this.guardIdle > 10) void this.chrome.send('Target.closeTarget', { targetId: tab }).catch(() => {})

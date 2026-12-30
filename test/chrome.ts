@@ -29,7 +29,7 @@ setTimeout(()=>{card.innerHTML='<p>Muse ingin membaca kalender Anda. Izinkan aks
 
 const data = mkdtempSync(join(tmpdir(), 'mm-chrome-'))
 writeFileSync(join(data, 'accounts.json'), JSON.stringify({ settings: { pace: 'balanced' } }))
-const run = () => spawn(process.execPath, ['server/main.ts'], { env: { ...process.env, MM_DATA: data, MM_PORT: String(PORT), MM_PANEL: '0', MM_MUSE: `http://127.0.0.1:${SITE}/` }, stdio: 'inherit' })
+const run = () => spawn(process.execPath, ['server/main.ts'], { env: { ...process.env, MM_DATA: data, MM_IDLE: '5000', MM_PORT: String(PORT), MM_PANEL: '0', MM_MUSE: `http://127.0.0.1:${SITE}/` }, stdio: 'inherit' })
 let program = run()
 const call = async (action: string, body: object = {}) => {
   const r = await fetch(`${HOME}/api/${action}`, { method: 'POST', headers: { 'x-multi-muse': '1' }, body: JSON.stringify(body) })
@@ -109,7 +109,7 @@ try {
   console.log('ok  cookie tiap akun terpisah')
   await call('account/close', { id: one })
   await call('account/remove', { id: two })
-  await until('akun ditutup dan dihapus, Chrome ikut tertutup', (x) => x.accounts.length === 2 && x.accounts[0].phase === 'closed' && !x.chrome.running)
+  await until('akun ditutup dan dihapus, kedua Chrome ikut tertutup', (x) => x.accounts.length === 2 && x.accounts[0].phase === 'closed' && !x.chrome.running)
   // Opening right after the last window closed must not get lost in the Chrome that is quitting.
   await Promise.all([call('account/open', { id: one }), call('account/open', { id: three })])
   await call('account/close', { id: one })
