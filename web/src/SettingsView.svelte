@@ -57,6 +57,8 @@
     <input id="semua" class="switch" type="checkbox" role="switch" checked={data.accounts.length > 0 && data.accounts.every((a) => a.autoApprove)} onchange={(e) => ask('account/approve-all', { on: e.currentTarget.checked })} /></div>
   <div class="row"><label for="tidur"><b>Tutup akun yang tidak dilihat</b><small>Akun yang baru dibuka tetap siap supaya pindahnya cepat. Yang masih menulis pesan atau bekerja tidak ditutup</small></label>
     <select id="tidur" value={data.settings.sleepAfter} onchange={(e) => set({ sleepAfter: Number(e.currentTarget.value) })}><option value={5}>Setelah 5 menit</option><option value={10}>Setelah 10 menit</option><option value={30}>Setelah 30 menit</option><option value={0}>Jangan pernah</option></select></div>
+  <div class="row"><label for="sekaligus"><b>Akun yang dikerjakan bersamaan di latar</b><small>Makin banyak makin cepat, tapi makin berat. Perintah ke banyak akun tetap sampai ke semuanya, bergiliran. Jika RAM hampir habis, turun sendiri menjadi satu</small></label>
+    <select id="sekaligus" value={data.settings.atOnce} onchange={(e) => set({ atOnce: Number(e.currentTarget.value) })}><option value={0}>Ikuti sisa RAM</option>{#each [1, 2, 4, 6, 10, 15] as n (n)}<option value={n}>{n} akun</option>{/each}</select></div>
   <div class="row"><label for="lanjut"><b>Lanjutkan auto approve saat program dijalankan</b><small>Berjalan di latar tanpa membuka jendela akun</small></label>
     <input id="lanjut" class="switch" type="checkbox" role="switch" checked={data.settings.resume} onchange={(e) => set({ resume: e.currentTarget.checked })} /></div>
   <div class="row"><label for="kuota"><b>Perbarui kuota</b><small>Di latar, satu akun setiap kali. Akun yang baru dipakai diperbarui setelah 30 menit</small></label>

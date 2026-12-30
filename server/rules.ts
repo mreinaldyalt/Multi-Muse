@@ -29,9 +29,10 @@ export const RESTS: Record<Pace, number> = { fast: 0, balanced: 90_000, light: 3
 export const LOOK_MS = 22_000
 
 /** Hidden pages open at once, by how much memory is free. */
-export const slots = (freeMb: number) => (freeMb > 3000 ? 3 : freeMb > 1400 ? 2 : 1)
+/** The user's own number counts, until so little is left that Windows itself would stall. */
+export const slots = (freeMb: number, chosen = 0) => (chosen ? (freeMb < 500 ? 1 : chosen) : freeMb > 3000 ? 3 : freeMb > 1400 ? 2 : 1)
 /** How many accounts may be looked at at once, next to other work out of sight. One place is always left for approving. */
-export const lookersAllowed = (room: number, others: number, quiet: boolean) => Math.max(1, Math.min(quiet ? 4 : 2, room - others))
+export const lookersAllowed = (room: number, others: number, quiet: boolean, chosen = 0) => Math.max(1, Math.min(chosen || (quiet ? 4 : 2), room - others))
 /** Enough for a waiting card to show once the chat is there. */
 export const SETTLE_MS = 10_000
 /** A Muse at work may ask again soon, so it is stayed with, but not for ever: others wait too. */

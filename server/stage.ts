@@ -49,8 +49,9 @@ export class Stage {
       const { windowId, bounds } = await chrome.send('Browser.getWindowForTarget', { targetId: live.tab })
       if (bounds.windowState !== 'normal') await chrome.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } })
     }
+    let seen = ''
     const at = [s.x, s.y, s.w, s.h, s.innerW, s.innerH].map((v) => Math.round(v * s.scale))
-    for (let i = 0; i < 4 && turn === this.turn; i++) {
+    for (let i = 0; i < 12 && turn === this.turn; i++) {
       const show = () => chrome.window(`show ${live.tab} ${[...at, ...this.around].join()}`, 'shown ' + live.tab)
       let outer = await show()
       if (!outer && turn === this.turn) {
@@ -65,8 +66,9 @@ export class Stage {
       const [w, h] = JSON.parse(r.result.value) as number[]
       const now = frame(Number(outer[0]), Number(outer[1]), w, h)
       if (now.every((n, k) => Math.abs(n - this.around[k]) <= 1)) break
-      // A bar came or went above the page, or this computer has other borders.
-      if (now[0] < 60 && now[1] < 400) this.around = now
+      // A bar came or went above the page, or this computer has other borders. On a busy one the page can still have its size of
+      // before: tabs and address bar are always there, so less than that is not a measure, and any other has to be seen twice.
+      if (now[0] < 60 && now[1] > 40 * s.scale && now[1] < 400) { if (now.join() === seen) this.around = now; seen = now.join() }
     }
     if (turn !== this.turn) return
     // Two frames on, what is in the window is the page at this size and nothing black is left.

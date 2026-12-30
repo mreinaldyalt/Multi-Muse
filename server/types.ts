@@ -46,6 +46,8 @@ export type Settings = {
   theme: 'system' | 'light' | 'dark'
   /** Hours after which an account's quota is read again by itself; 0 never. */
   quotaEvery: number
+  /** Accounts worked on at once out of sight; 0 goes by free memory. */
+  atOnce: number
   /** Bring back the auto approve accounts when the program starts. */
   resume: boolean
   /** Fetch new versions by themselves; start again by itself to use one; say so when one is ready. */

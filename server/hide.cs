@@ -16,6 +16,7 @@ static class Hide {
   [DllImport("user32")] static extern bool EnumWindows(Each each, IntPtr more);
   [DllImport("user32")] static extern bool ShowWindowAsync(IntPtr window, int how);
   [DllImport("user32")] static extern bool IsIconic(IntPtr window);
+  [DllImport("user32")] static extern bool IsZoomed(IntPtr window);
   [DllImport("user32")] static extern bool IsWindowVisible(IntPtr window);
   [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
   [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int size);
@@ -98,6 +99,7 @@ static class Hide {
     if (shown == IntPtr.Zero || !GetWindowRect(panel, out p) || IsIconic(panel)) return;
     // Measured here: a page is sometimes told an old size of its own window. The border is as wide on three sides.
     int side = Math.Max(0, (p.r - p.l - place[4]) / 2), left = p.l + side, top = p.b - side - place[5];
+    if (IsZoomed(shown)) ShowWindow(shown, 4); // by Win+Up while typing in it
     SetWindowPos(shown, IntPtr.Zero, left + place[0] - place[6], top + place[1] - place[7], place[2] + 2 * place[6], place[3] + place[7] + place[6], 0x10);
   }
 
@@ -239,7 +241,7 @@ static class Hide {
     GetWindowThreadProcessId(window, out process);
     if (process != chrome) return;
     if (window == panel) { Lay(); return; }
-    if (window == shown) { if (place != null) Cut(openW, openH); return; }
+    if (window == shown) { if (place != null) { if (IsZoomed(window)) Lay(); Cut(openW, openH); } return; }
     if (window == leaving) return;
     if (!ours.Contains(window)) {
       if (!IsWindowVisible(window)) return;

@@ -9,6 +9,7 @@
 - Kuota semua akun dibaca sendiri di latar.
 - Pekerjaan latar berjalan di Chrome terpisah yang tidak pernah tampil: tidak ada lagi kotak hitam di atas Muse, ikon berkedip di taskbar, atau ketikan yang terpotong.
 - Jumlah akun yang diperiksa bersamaan di latar benar-benar dibatasi. Sebelumnya puluhan akun bisa terbuka sekaligus dan membuat laptop berat.
+- Jumlah akun yang dikerjakan bersamaan di latar bisa dipilih di Pengaturan.
 - Data yang diminta asisten hanya tampil sebagai satu baris kecil di chat, dan tidak mengganggu yang sedang Anda ketik.
 - Chat asisten ikut ke belakang saat Anda pindah ke program lain.
 - Menu Browser: buka situs apa pun di dalam program, dengan tab dan login yang tersimpan. Asisten bisa membaca halaman yang sedang dibuka.

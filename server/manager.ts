@@ -948,7 +948,7 @@ export class Manager {
 
   watchInfo() {
     const count = this.watched().length
-    const round = (count * this.lookSeconds) / slots(freemem() / 1048576) / 60
+    const round = (count * this.lookSeconds) / this.room() / 60
     return { on: this.watching, count, minutes: Math.max(1, Math.round(round + RESTS[this.store.settings.pace] / 60_000)) }
   }
 
@@ -964,7 +964,7 @@ export class Manager {
     // Other work out of sight takes its share, but one place is always left for approving.
     // An account being looked at is marked failed until its look is over, also while its page is still on the way.
     const others = [...this.ghosts.keys()].filter((id) => !this.looks.get(id)?.failed).length
-    const most = lookersAllowed(this.room(), others, this.quiet())
+    const most = lookersAllowed(this.room(), others, this.quiet(), this.store.settings.atOnce)
     while (this.lookers < most) {
       // Where something was going on a moment ago, the next question is more likely.
       const due = this.watched().filter((a) => !this.ghosts.has(a.id) && !this.arrivals.has(a.id) && !this.measuring.has(a.id) && !this.looks.get(a.id)?.failed)
@@ -1046,7 +1046,7 @@ export class Manager {
   /** How many pages out of sight the memory allows now. */
   /** Nobody is looking at an account now, so work behind it cannot make that one stutter. */
   private quiet() { return ![...this.live.values()].some((l) => l.viewed) }
-  room() { return slots(freemem() / 1048576) }
+  room() { return slots(freemem() / 1048576, this.store.settings.atOnce) }
 
   /** Works through a list of accounts, as many at a time as memory allows. */
   async each(ids: string[], work: (id: string) => Promise<unknown>) {

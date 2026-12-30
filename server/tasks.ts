@@ -50,7 +50,7 @@ export class Tasks {
         this.m.onChange()
       }
     }
-    void Promise.all(Array.from({ length: Math.max(2, Math.min(6, this.m.room())) }, (_, i) => sleep(i * 700).then(worker))).then(() => {
+    void Promise.all(Array.from({ length: this.m.store.settings.atOnce ? this.m.room() : Math.max(2, this.m.room()) }, (_, i) => sleep(i * 700).then(worker))).then(() => {
       job.running = false
       const sent = job.items.filter((i) => i.state === 'sent').length
       const said = `Broadcast: ${sent} dari ${job.items.length} akun terkirim`

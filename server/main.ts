@@ -271,6 +271,7 @@ const actions: Record<string, (b: Body) => unknown> = {
     if ([0, 5, 10, 30].includes(b.sleepAfter)) s.sleepAfter = b.sleepAfter
     if (['system', 'light', 'dark'].includes(b.theme)) s.theme = b.theme
     if ([0, 6, 12, 24].includes(b.quotaEvery)) s.quotaEvery = b.quotaEvery
+    if ([0, 1, 2, 4, 6, 10, 15].includes(b.atOnce)) s.atOnce = b.atOnce
     for (const key of ['resume', 'updateDownload', 'updateRestart', 'updateNotify'] as const) if (typeof b[key] === 'boolean') s[key] = b[key]
     store.save()
     push()
