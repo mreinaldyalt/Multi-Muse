@@ -11,9 +11,10 @@
   import ImportDialog from './ImportDialog.svelte'
   import LibraryView from './LibraryView.svelte'
   import SettingsView from './SettingsView.svelte'
+  import SyncView from './SyncView.svelte'
   import Workspace from './Workspace.svelte'
 
-  const VIEWS = [['muse', 'Muse'], ['browser', 'Browser'], ['akun', 'Kelola akun'], ['broadcast', 'Broadcast'], ['grup', 'Diskusi'], ['antrean', 'Antrean'], ['extension', 'Asisten'], ['pustaka', 'Skill'], ['aktivitas', 'Aktivitas'], ['pengaturan', 'Pengaturan']] as const
+  const VIEWS = [['muse', 'Muse'], ['browser', 'Browser'], ['akun', 'Kelola akun'], ['broadcast', 'Broadcast'], ['grup', 'Diskusi'], ['antrean', 'Antrean'], ['extension', 'Asisten'], ['pustaka', 'Skill'], ['aktivitas', 'Aktivitas'], ['sinkronisasi', 'Sinkronisasi'], ['pengaturan', 'Pengaturan']] as const
   const current = () => VIEWS.find(([key]) => key === location.hash.slice(1).split('/')[0])?.[0] ?? 'muse'
   const named = () => (current() === 'muse' ? location.hash.split('/')[1] ?? '' : '')
   let view = $state(current())
@@ -94,6 +95,7 @@
       {:else if view === 'extension'}<ExtensionView data={panel.data} />
       {:else if view === 'pustaka'}<LibraryView data={panel.data} />
       {:else if view === 'aktivitas'}<Activity data={panel.data} />
+      {:else if view === 'sinkronisasi'}<SyncView data={panel.data} />
       {:else}<SettingsView data={panel.data} onimport={() => importer.show()} />{/if}
     {/if}
   </main>

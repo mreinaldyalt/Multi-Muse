@@ -1,5 +1,14 @@
 # Perubahan
 
+## 1.3.0
+
+- Kotak balasan: asisten bisa mencari dan membaca balasan akun lain sendiri, seperti konektor Gmail, tanpa pesan apa pun dikirim ke chatnya. Bisa juga disuruh memantau akun atau topik tertentu.
+- Cukup satu tombol di menu baru, Sinkronisasi: tekan Sambungkan, lalu klik Authorize di Cloudflare. Tidak ada kunci yang perlu dicari atau disalin.
+- Asisten disambungkan sendiri oleh program, masing-masing dengan kuncinya sendiri. Kotak dan kuncinya milik Anda, dibuat di komputer Anda, dan tersimpan terkunci.
+- Hemat kuota: balasan yang tersimpan di kotak tidak memakai kuota sampai asisten membukanya. Anda memilih akun mana yang boleh dibaca tiap asisten, bawaannya tidak ada.
+- Perintah terakhir asisten tidak lagi hilang kalau Anda mengirim pesan tepat setelah jawabannya.
+- Asisten tetap menjalankan perintah saat jendela chatnya diperkecil. Sebelumnya halamannya bisa membeku dan perintahnya terlewat tanpa pemberitahuan.
+
 ## 1.2.0
 
 - Asisten bisa memakai browser sendiri: membuka situs, login, mengklik, mengetik, menggulir, dan memakai banyak tab. Ia bekerja di tabnya sendiri di menu Browser, di belakang, tanpa memakai mouse atau layar Anda.

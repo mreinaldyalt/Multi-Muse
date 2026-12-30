@@ -83,6 +83,19 @@ Suruh seperti biasa, misalnya "buka detik.com, gulir, lalu ringkas beritanya" at
 **Buka browser** di halaman yang sama memakai extension resmi "Muse from Meta" di jendela Chrome akun itu, supaya Muse bisa
 memakai situs web. Extension menolak alamat lokal, jadi tidak bisa membuka Multi Muse.
 
+### Asisten membaca balasan akun lain
+
+Di menu **Sinkronisasi**, tekan **Sambungkan** dan klik **Authorize** di Cloudflare (akun gratis cukup).
+Lalu pilih, per asisten, akun mana yang balasannya boleh ia baca. Sisanya dikerjakan program.
+
+- Balasan ditaruh di kotak di akun Cloudflare Anda sendiri, dan asisten mengambilnya lewat konektor. Yang lebih lama dari 7 hari dihapus saat ada balasan baru.
+- Semua balasan dari akun yang dipilih tersimpan di kotak, termasuk dari obrolan Anda langsung dengan akun itu. Menyimpannya tidak memakai kuota.
+- Asisten membukanya saat Anda minta, misalnya "cek balasan akun3 soal jadwal". Untuk terus mengawasi, minta "pantau akun3 soal jadwal"; ia dibangunkan hanya kalau ada yang cocok.
+- Paling banyak 5 akun, karena tiap akun membuka satu halaman di latar. Komputer harus tetap menyala.
+- Kunci dibuat di komputer Anda, berbeda untuk tiap asisten, dan tersimpan terkunci di `data/`. Kunci tidak ada di unduhan program ini.
+- Akun yang dipakai menambang kripto tidak bisa disambungkan.
+- **Putuskan** hanya berlaku di program ini. Kotaknya bisa dihapus di dashboard Cloudflare, bernama `multi-muse-kotak`.
+
 ## Kuota
 
 Kuota semua akun dibaca sendiri di latar, satu akun setiap kali: langsung untuk akun baru, setelah 30 menit untuk akun yang

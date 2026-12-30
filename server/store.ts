@@ -54,6 +54,14 @@ export class Store {
     }
   }
 
+  /** A file of its own that is locked with the user's key. */
+  locked<T extends object>(name: string): T | null {
+    const value = this.read<T | Sealed>(name)
+    if (!value || !('sealed' in value)) return value
+    try { return this.vault?.unseal<T>(value) ?? null } catch { return null }
+  }
+  lock(name: string, value: object) { this.write(name, this.vault ? this.vault.seal(value) : value) }
+
   drop(name: string) { rmSync(this.file(name), { force: true }) }
 
   save() {

@@ -18,6 +18,7 @@ import { Batches, splitPrompts } from './batch.ts'
 import { lock, unlock } from './backup.ts'
 import { compose, deliver, handoffText, lostText, reachedMuse, readChat } from './chat.ts'
 import { Files } from './files.ts'
+import { Inbox } from './inbox.ts'
 import { Groups } from './group.ts'
 import { Shelf, toSkill } from './library.ts'
 import { parseProxy, timeProxy } from './proxy.ts'
@@ -55,6 +56,9 @@ const updater = new Updater(ROOT, DATA, releases)
 const shelf = new Shelf(store, () => manager.onChange())
 const screens = new Screens(manager, join(DATA, 'unggah'))
 const web = new Web(manager, HOME)
+const inbox = new Inbox(manager)
+assistants.inbox = inbox
+inbox.onAssign = (id) => assistants.connect(id)
 assistants.web = web
 // A message that got lost in an account that is open is sent again, once for each time.
 const saving = new Set<string>()
@@ -83,7 +87,7 @@ const listeners = new Set<ServerResponse>()
 let memory: Snapshot['memory'] = null
 
 const snapshot = (): Snapshot => ({
-  accounts: manager.view(), assistants: assistants.view(), update: updater.state, web: web.view(), files: files.list, settings: store.settings, log: store.log.slice(-200), broadcast: tasks.broadcast, waiting: tasks.waiting, watch: manager.watchInfo(),
+  accounts: manager.view(), assistants: assistants.view(), inbox: inbox.view(), update: updater.state, web: web.view(), files: files.list, settings: store.settings, log: store.log.slice(-200), broadcast: tasks.broadcast, waiting: tasks.waiting, watch: manager.watchInfo(),
   collecting: manager.collecting,
   revs: { groups: groups.rev, batch: batches.rev, library: shelf.rev },
   chrome: { running: chrome.alive, name: chrome.name, version: chrome.version }, memory,
@@ -136,7 +140,7 @@ const actions: Record<string, (b: Body) => unknown> = {
   'account/change': (b) => manager.change(b.id, b),
   'account/approve-all': (b) => manager.approveAll(b.on === true),
   'account/move': (b) => { if (b.leave !== b.join) manager.change(b.id, { leave: b.leave, join: b.join }); manager.move(b.id, Number(b.to)) },
-  'account/remove': async (b) => { await assistants.remove(b.id); await manager.remove(b.id) },
+  'account/remove': async (b) => { await assistants.remove(b.id); inbox.forget(b.id); await manager.remove(b.id) },
   'team/save': (b) => {
     const old = String(b.old ?? ''), name = manager.saveTeam(old, String(b.name ?? ''), ids(b.ids))
     assistants.renamed(old, name)
@@ -166,6 +170,9 @@ const actions: Record<string, (b: Body) => unknown> = {
   'assistant/open': (b) => assistants.open(b.id),
   'assistant/save': (b) => assistants.save(b.id, b),
   'assistant/remove': (b) => assistants.remove(b.id),
+  'inbox/connect': () => { void inbox.connect() },
+  'inbox/disconnect': () => inbox.disconnect(),
+  'inbox/assign': (b) => assistants.hear(b.id, ids(b.ids)),
   'file/add': (b) => { const f = files.add(b); push(); return f },
   'file/remove': (b) => { files.remove(b.id); push() },
   'extension/talk': (b) => manager.talkExtension(b.id),
@@ -466,6 +473,7 @@ server.listen(PORT, 'localhost', async () => {
   if (!running) await manager.collect().catch((e: Error) => store.note({ kind: 'error', text: e.message }))
   if (!running) showPanel()
   manager.watching = store.settings.resume
+  inbox.start()
   for (const id of store.read<string[]>('buka.json') ?? []) void assistants.open(id).catch(() => {})
   store.drop('buka.json')
   setTimeout(() => updater.settled(), 30_000)

@@ -1,3 +1,5 @@
+import { answers, askMark, since } from '../server/inbox.ts'
+import { Orders } from '../server/assistant.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -197,4 +199,46 @@ test('an assistant on a web page may go on there and do nothing else', async () 
   for (const w of ['buka x.com', 'jangan tambah tab', 'pindah ke tab detik']) assert.ok(!wantsTab(w), w)
   assert.ok(grave('Hapus akun') && grave('Pay now') && !grave('Masuk') && !grave('Paypal'))
   assert.deepEqual([spotOf('50%,30%'), spotOf('120%,3%'), spotOf('12')], [[0.5, 0.3], null, null])
+})
+
+test('every answer since the last one seen is found, also when several were asked in a row', () => {
+  const ask = (text: string) => ({ role: 'user' as const, text }), say = (text: string) => ({ role: 'muse' as const, text })
+  const seenAt = (list: ReturnType<typeof answers>) => { const x = list.at(-1)!; return { key: x.key, ask: x.ask, length: x.text.length } }
+  const texts = (list: { text: string }[] | null) => list?.map((x) => x.text)
+  assert.deepEqual(answers([say('halo'), ask('a')]), [])
+  const old = [ask('a'), say('b')], seen = seenAt(answers(old))
+  assert.deepEqual(texts(since(answers(old), seen)), [])
+  assert.deepEqual(texts(since(answers([...old, ask('apa kabar'), say('baik'), ask('siapa'), say('Muse'), say('asisten')]), seen)), ['baik', 'Muse\n\nasisten'])
+  // The same words again are a new answer; one that goes on is told from where it was.
+  assert.deepEqual(texts(since(answers([...old, ...old]), seen)), ['b'])
+  assert.deepEqual(texts(since(answers([...old, say('dan c'), ask('d'), say('e')]), seen)), ['dan c', 'e'])
+  assert.equal(since(answers([ask('lain'), say('x')]), seen), null)
+  assert.equal(answers([ask('dua\n\nbaris '), say('b')])[0].ask, askMark('dua baris'))
+})
+
+test('the last order of an answer is not lost to a message that comes right after it', () => {
+  const start = [{ role: 'user' as const, text: 'halo' }, { role: 'muse' as const, text: 'hai' }], next = { role: 'user' as const, text: 'cepat' }
+  const run = (asked: string) => {
+    const orders = new Orders(), all = [...start, { role: 'user' as const, text: asked }], full = [...all, { role: 'muse' as const, text: 'MM> chat A | satu\nMM> chat A | dua' }]
+    for (let t = 0; t <= 9000; t += 600) orders.see(start, true, t)
+    orders.see(all, true, 9600)
+    return [orders.see(full, true, 10_200), orders.see([...full, next], true, 10_800), orders.see([...full, next], true, 12_000)].map((x) => x.map((o) => o.text))
+  }
+  assert.deepEqual(run('suruh A'), [['satu'], ['dua'], []])
+  assert.deepEqual(run('Dari Multi Muse, hasil browser 1: MM')[1], [], 'nothing slips through after a page')
+})
+
+test('an order that shows together with its question is carried out when the page had stood still, and only then', () => {
+  const start = [{ role: 'user' as const, text: 'halo' }, { role: 'muse' as const, text: 'hai' }]
+  const later = [...start, { role: 'user' as const, text: 'suruh A' }, { role: 'muse' as const, text: 'MM> chat A | satu' }]
+  const run = (stood: boolean) => {
+    const orders = new Orders()
+    for (let t = 0; t <= 12_000; t += 600) orders.see(start, true, t)
+    return [12_600, 13_200, 13_800, 14_400].flatMap((t) => orders.see(later, true, t, stood)).map((o) => o.text)
+  }
+  assert.deepEqual(run(true), ['satu'])
+  assert.deepEqual(run(false), [])
+  // Opened just now, everything is still old, frozen or not.
+  const fresh = new Orders()
+  assert.deepEqual([0, 600, 1200, 9000, 9600].flatMap((t) => fresh.see(later, true, t, true)), [])
 })

@@ -7,7 +7,7 @@ type Answer = Signal & { ok?: boolean; clicked?: boolean; reason?: string; state
 export type Outcome = { state: SendState; reason?: string }
 export type Upload = { name: string; type: string; data: string }
 export type Message = { role: 'user' | 'muse'; text: string }
-type Reading = { url: string; title: string; matches: number; reply: string; messages: Message[] }
+type Reading = { frozen: boolean; url: string; title: string; matches: number; reply: string; messages: Message[] }
 
 const REASONS: Record<string, string> = {
   notready: 'Tombol kirim belum aktif', nocomposer: 'Kotak pesan hilang sebelum kirim', stillready: 'Pesan belum terkirim',

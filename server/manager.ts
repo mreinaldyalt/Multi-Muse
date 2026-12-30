@@ -18,7 +18,7 @@ const TICK_MS = 3000
 const COLORS = ['#2f6fde', '#c2410c', '#0f8a6a', '#a21caf', '#b7791f', '#475569', '#be123c', '#4d7c0f', '#0e7490']
 
 const script = (name: string) => readFileSync(new URL(`./page/${name}.js`, import.meta.url), 'utf8').replace(/^(\s*\/\/[^\n]*\n)+/, '').trim()
-export const SCRIPTS = { approve: script('approve'), broadcast: script('broadcast'), chat: script('chat'), usage: script('usage_nav'), probe: script('probe'), popup: script('popup'), video: script('video'), film: script('film'), quiet: script('quiet'), look: script('look') }
+export const SCRIPTS = { approve: script('approve'), broadcast: script('broadcast'), chat: script('chat'), usage: script('usage_nav'), probe: script('probe'), popup: script('popup'), video: script('video'), film: script('film'), quiet: script('quiet'), look: script('look'), link: script('link') }
 const fingerprint = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 16)
 
 export type Probe = { state: 'composer' | 'login' | 'blocked' | 'unknown'; draft: boolean; busy: boolean; url: string; lost?: 'text' | 'files' }
@@ -98,6 +98,7 @@ export class Manager {
         for (const map of [this.live, this.ghosts]) for (const [id, l] of map) if (here(l)) map.delete(id)
       }
       else if (target) this.targetChanged(target)
+      for (const tab of this.stirred.keys()) if (!chrome.targets.has(tab)) this.stirred.delete(tab)
       this.onChange()
     }
     chrome.onHanded = (tab, url) => void this.popup(tab, url).catch(() => {})
@@ -602,6 +603,17 @@ export class Manager {
     if (live.emulated === on) return
     await this.chrome.page(live.tab, 'Emulation.setFocusEmulationEnabled', { enabled: on })
     live.emulated = on
+  }
+
+  private stirred = new Map<string, number>()
+  /** Has a page that stands still drawn again, without bringing up its window: being filmed for a moment does that. */
+  async stir(tab: string) {
+    if (Date.now() - (this.stirred.get(tab) ?? 0) < 2000) return
+    this.stirred.set(tab, Date.now())
+    await this.chrome.page(tab, 'Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {})
+    await this.chrome.page(tab, 'Page.startScreencast', { format: 'jpeg', quality: 1, maxWidth: 32, maxHeight: 32, everyNthFrame: 1 }).catch(() => {})
+    await sleep(300)
+    await this.chrome.page(tab, 'Page.stopScreencast').catch(() => {})
   }
 
   /** Runs something that drives an account's page: where it is open already, else in a window that never shows. */

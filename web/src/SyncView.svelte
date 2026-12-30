@@ -1,0 +1,57 @@
+<script lang="ts">
+  import { ask, type Snapshot } from './panel.svelte.ts'
+
+  let { data }: { data: Snapshot } = $props()
+  const box = $derived(data.inbox)
+  const rows = $derived(data.assistants.flatMap((s) => { const a = data.accounts.find((x) => x.id === s.account); return a ? [{ s, a }] : [] }))
+  const nameOf = (id: string) => data.accounts.find((a) => a.id === id)?.name ?? 'Akun terhapus'
+  const chosen = (boss: string) => box.reads[boss] ?? []
+  const inReach = (team: string) => data.accounts.filter((a) => !data.assistants.some((s) => s.account === a.id) && (!team || a.teams?.includes(team)))
+  const hear = (id: string, ids: string[]) => ask('inbox/assign', { id, ids })
+  const says = (s: Snapshot['assistants'][number]) => !chosen(s.account).length ? 'Belum bisa membaca akun mana pun'
+    : box.linked.includes(s.account) ? 'Tersambung. Tinggal suruh lewat chatnya, misalnya "cek balasan ' + nameOf(chosen(s.account)[0]) + '"'
+    : s.open ? 'Sedang disambungkan. Jangan klik apa pun di chatnya dulu' : 'Tinggal satu langkah: buka chatnya, sisanya otomatis'
+  let leaving = $state(false)
+</script>
+
+<section class="view">
+  <h1>Sinkronisasi</h1>
+  <dl>
+    <dt>Untuk apa?</dt><dd>Supaya asisten bisa membaca balasan akun lain sendiri, seperti konektor Gmail. Tanpa ini, isi chat akun lain harus dikirim dulu ke chat asisten.</dd>
+    <dt>Kenapa wajib?</dt><dd>Asisten berjalan di server Muse dan tidak bisa melihat komputer Anda. Cloudflare menjadi kotak surat di antara keduanya. Kalau asisten cukup mengirim pesan saja, langkah ini boleh dilewati.</dd>
+    <dt>Boros kuota?</dt><dd>Tidak. Balasan hanya disimpan, dan baru memakai kuota saat asisten membukanya.</dd>
+  </dl>
+
+  <h2>1. Hubungkan Cloudflare</h2>
+  <div class="row"><span><b>{box.on ? 'Tersambung' : box.step ? 'Menyambungkan' : 'Belum terhubung'}</b>
+      <small role="status">{box.step || box.reason || (box.on ? 'Cukup sekali, berlaku untuk semua asisten' : 'Gratis dan cukup sekali. Tekan Sambungkan, lalu klik Authorize di browser')}</small></span>
+    <span class="pair">{#if box.on}{#if leaving}<button onclick={() => { leaving = false; ask('inbox/disconnect') }}>Ya, putuskan</button><button onclick={() => (leaving = false)}>Batal</button>{:else}<button disabled={!!box.step} onclick={() => (leaving = true)}>Putuskan</button>{/if}
+      {:else}<a href="https://dash.cloudflare.com/sign-up" target="_blank" rel="noreferrer">Belum punya akun</a><button class="main" disabled={!!box.step} onclick={() => ask('inbox/connect')}>Sambungkan</button>{/if}</span></div>
+
+  <h2>2. Pilih akun yang dibaca tiap asisten</h2>
+  {#if !box.on}<p class="soft">Bisa dipilih setelah Cloudflare terhubung.</p>
+  {:else}
+    {#each rows as { s, a } (a.id)}
+      {@const free = inReach(s.team).filter((x) => !chosen(a.id).includes(x.id))}
+      <div class="row"><span><b><i style:background={a.color}></i>{a.name}</b><small>{says(s)}</small>
+          {#if chosen(a.id).length}<span class="chips">{#each chosen(a.id) as id (id)}<button onclick={() => hear(a.id, chosen(a.id).filter((x) => x !== id))} aria-label="Lepas {nameOf(id)} dari {a.name}">{nameOf(id)} ×</button>{/each}</span>{/if}
+          {#if s.team && !inReach(s.team).length}<small>Kelompok {s.team} belum berisi akun lain. Tambahkan di <a href="#akun">Kelola akun</a>, atau ubah yang diaturnya di <a href="#extension">Asisten</a>.</small>{/if}</span>
+        <span class="pair">{#if chosen(a.id).length && !box.linked.includes(a.id) && !s.open}<button class="main" onclick={() => ask('assistant/open', { id: a.id })}>Buka chat</button>{/if}
+          <select aria-label="Tambah akun untuk {a.name}" disabled={!free.length} value="" onchange={(e) => { const id = e.currentTarget.value; e.currentTarget.value = ''; if (id) hear(a.id, [...chosen(a.id), id]) }}><option value="">Tambah akun</option>{#each free as x (x.id)}<option value={x.id}>{x.name}</option>{/each}</select></span></div>
+    {:else}<p class="soft">Belum ada asisten. Tambahkan dulu di halaman <a href="#extension">Asisten</a>.</p>{/each}
+  {/if}
+
+  <p class="soft note">Paling banyak 5 akun untuk semua asisten. Yang tersimpan hanya balasan setelah akunnya ditambahkan. Yang lebih lama dari 7 hari dihapus saat ada balasan baru. Kuncinya dibuat dan diisi otomatis, berbeda untuk tiap asisten. Komputer ini harus tetap menyala.</p>
+</section>
+
+<style>
+  section { max-width: 760px }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 8px 20px; margin: 16px 0 0 } dt { font-weight: 600 } dd { margin: 0; color: var(--soft) }
+  h2 { margin: 28px 0 8px }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 14px 0; border-top: 1px solid var(--line) }
+  b { font-weight: 600 } b i { display: inline-block; width: 12px; height: 12px; margin-right: 8px; border-radius: 3px; vertical-align: -1px } small { display: block; font-size: 13px; color: var(--soft) }
+  .pair { display: flex; flex: none; align-items: center; gap: 10px } select { width: 180px } button { flex: none }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px }
+  .note { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 13px }
+  @media (max-width: 620px) { .row { flex-wrap: wrap } dl { grid-template-columns: 1fr; gap: 2px } dd { margin-bottom: 8px } }
+</style>

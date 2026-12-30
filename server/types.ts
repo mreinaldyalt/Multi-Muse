@@ -65,6 +65,9 @@ export type LogEntry = { at: number; account?: string; kind: LogKind; text: stri
 /** An account that runs others: what the user has it for, the group it is kept to ('' for every account), and where its small window was. */
 export type Assistant = { account: string; job: string; team: string; open: boolean; spot?: { left: number; top: number; width: number; height: number } }
 
+/** The inbox online: what is being done to set it up, why that failed, whose answers each assistant gets, and which of them are connected. */
+export type InboxView = { on: boolean; step: string; reason: string; reads: Record<string, string[]>; linked: string[] }
+
 /** The tabs of the browser in the panel; `by` is the account of the assistant that works in one. */
 export type WebState = { active: string; tabs: { id: string; url: string; title: string; by?: string }[] }
 
@@ -120,6 +123,7 @@ export type Snapshot = {
   revs: { groups: number; batch: number; library: number }
   accounts: AccountView[]
   assistants: Assistant[]
+  inbox: InboxView
   update: UpdateState
   web: WebState
   files: StoredFile[]
