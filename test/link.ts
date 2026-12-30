@@ -73,6 +73,8 @@ try {
   // As after the button; that part needs a real Cloudflare.
   await call('quit')
   await new Promise((r) => program.once('exit', r))
+  // Further back than the list the program keeps in memory.
+  writeFileSync(join(data, 'aktivitas.jsonl'), [{ at: Date.now() - 60_000, account: ids[2], kind: 'approve', text: 'Disetujui', detail: 'connect to pool.supportxmr.com' }, ...Array.from({ length: 400 }, () => ({ at: Date.now(), kind: 'info', text: 'lain' }))].map((l) => JSON.stringify(l)).join('\n') + '\n')
   writeFileSync(join(data, 'kotak.json'), JSON.stringify({ url: `http://127.0.0.1:${BOX}`, push: 'isi', reads: {}, keys: {}, seen: {}, asked: {} }))
   const again = start()
   await until('menyala lagi', () => fetch(HOME + '/api/ping').then(() => true))
@@ -84,6 +86,8 @@ try {
   await sleep(5000)
   assert.ok(!sent.some((s) => s.text.includes('konektor kustom')), 'asisten tanpa akun pilihan tidak diberi tahu apa pun')
   await assert.rejects(call('inbox/assign', { id: ids[0], ids: [ids[0]] }), /tidak diatur/)
+  assert.deepEqual((await state()).inbox.mining, [ids[2]])
+  await assert.rejects(call('inbox/assign', { id: ids[0], ids: [ids[2]] }), /menambang/)
   await call('inbox/assign', { id: ids[0], ids: [ids[1]] })
   const key = await until('kunci diisi di dialog Muse', () => keys[0], 60)
   await until('tercatat tersambung', async () => (await state()).inbox.linked.includes(ids[0]))

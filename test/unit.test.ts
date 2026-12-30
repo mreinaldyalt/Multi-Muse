@@ -242,3 +242,15 @@ test('an order that shows together with its question is carried out when the pag
   const fresh = new Orders()
   assert.deepEqual([0, 600, 1200, 9000, 9600].flatMap((t) => fresh.see(later, true, t, true)), [])
 })
+
+test('choosing accounts: what is typed narrows the list, and all of it means only what shows', async () => {
+  const { addAll, find } = await import('../web/src/pick.ts')
+  const list = ['Andi', 'Ayu', 'Budi', 'Pak Budi', 'Citra', 'budi 2'].map((name) => ({ id: name, name })), names = (typed: string) => find(list, typed).map((a) => a.name)
+  assert.deepEqual(names('a'), ['Andi', 'Ayu'])
+  assert.deepEqual(names(' BUDI '), ['Budi', 'budi 2', 'Pak Budi'])
+  assert.equal(names('').length, 6)
+  assert.deepEqual(names('zz'), [])
+  assert.deepEqual(addAll(['Citra'], find(list, 'budi'), [], 5), { picked: ['Citra', 'Budi', 'budi 2', 'Pak Budi'], left: 0 })
+  // What another assistant reads already takes no room of its own.
+  assert.deepEqual(addAll([], find(list, 'budi'), ['Budi', 'Andi'], 3), { picked: ['Budi', 'budi 2'], left: 1 })
+})

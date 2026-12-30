@@ -1,5 +1,6 @@
 <script lang="ts">
   import { ask, type Snapshot } from './panel.svelte.ts'
+  import PickAccounts from './PickAccounts.svelte'
 
   let { data }: { data: Snapshot } = $props()
   const box = $derived(data.inbox)
@@ -11,7 +12,7 @@
   const says = (s: Snapshot['assistants'][number]) => !chosen(s.account).length ? 'Belum bisa membaca akun mana pun'
     : box.linked.includes(s.account) ? 'Tersambung. Tinggal suruh lewat chatnya, misalnya "cek balasan ' + nameOf(chosen(s.account)[0]) + '"'
     : s.open ? 'Sedang disambungkan. Jangan klik apa pun di chatnya dulu' : 'Tinggal satu langkah: buka chatnya, sisanya otomatis'
-  let leaving = $state(false)
+  let leaving = $state(false), picking = $state('')
 </script>
 
 <section class="view">
@@ -32,16 +33,16 @@
   {#if !box.on}<p class="soft">Bisa dipilih setelah Cloudflare terhubung.</p>
   {:else}
     {#each rows as { s, a } (a.id)}
-      {@const free = inReach(s.team).filter((x) => !chosen(a.id).includes(x.id))}
       <div class="row"><span><b><i style:background={a.color}></i>{a.name}</b><small>{says(s)}</small>
           {#if chosen(a.id).length}<span class="chips">{#each chosen(a.id) as id (id)}<button onclick={() => hear(a.id, chosen(a.id).filter((x) => x !== id))} aria-label="Lepas {nameOf(id)} dari {a.name}">{nameOf(id)} ×</button>{/each}</span>{/if}
           {#if s.team && !inReach(s.team).length}<small>Kelompok {s.team} belum berisi akun lain. Tambahkan di <a href="#akun">Kelola akun</a>, atau ubah yang diaturnya di <a href="#extension">Asisten</a>.</small>{/if}</span>
         <span class="pair">{#if chosen(a.id).length && !box.linked.includes(a.id) && !s.open}<button class="main" onclick={() => ask('assistant/open', { id: a.id })}>Buka chat</button>{/if}
-          <select aria-label="Tambah akun untuk {a.name}" disabled={!free.length} value="" onchange={(e) => { const id = e.currentTarget.value; e.currentTarget.value = ''; if (id) hear(a.id, [...chosen(a.id), id]) }}><option value="">Tambah akun</option>{#each free as x (x.id)}<option value={x.id}>{x.name}</option>{/each}</select></span></div>
+          <button disabled={!inReach(s.team).length} aria-expanded={picking === a.id} onclick={() => (picking = picking === a.id ? '' : a.id)}>Pilih akun</button></span></div>
+      {#if picking === a.id}<PickAccounts boss={a} accounts={inReach(s.team)} {box} onclose={() => (picking = '')} />{/if}
     {:else}<p class="soft">Belum ada asisten. Tambahkan dulu di halaman <a href="#extension">Asisten</a>.</p>{/each}
   {/if}
 
-  <p class="soft note">Paling banyak 5 akun untuk semua asisten. Yang tersimpan hanya balasan setelah akunnya ditambahkan. Yang lebih lama dari 7 hari dihapus saat ada balasan baru. Kuncinya dibuat dan diisi otomatis, berbeda untuk tiap asisten. Komputer ini harus tetap menyala.</p>
+  <p class="soft note">Paling banyak {box.most} akun untuk semua asisten, karena tiap akun membuka satu halaman di latar. Yang tersimpan hanya balasan setelah akunnya ditambahkan. Yang lebih lama dari 7 hari dihapus saat ada balasan baru. Kuncinya dibuat dan diisi otomatis, berbeda untuk tiap asisten. Komputer ini harus tetap menyala.</p>
 </section>
 
 <style>
@@ -50,7 +51,7 @@
   h2 { margin: 28px 0 8px }
   .row { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 14px 0; border-top: 1px solid var(--line) }
   b { font-weight: 600 } b i { display: inline-block; width: 12px; height: 12px; margin-right: 8px; border-radius: 3px; vertical-align: -1px } small { display: block; font-size: 13px; color: var(--soft) }
-  .pair { display: flex; flex: none; align-items: center; gap: 10px } select { width: 180px } button { flex: none }
+  .pair { display: flex; flex: none; align-items: center; gap: 10px } button { flex: none }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px }
   .note { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 13px }
   @media (max-width: 620px) { .row { flex-wrap: wrap } dl { grid-template-columns: 1fr; gap: 2px } dd { margin-bottom: 8px } }

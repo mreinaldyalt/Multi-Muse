@@ -1,5 +1,10 @@
 # Perubahan
 
+## 1.3.1
+
+- Sinkronisasi: pilih akun dengan pencarian langsung, pilih semua, dan lepas semua. Kalau sedang mencari, keduanya hanya berlaku untuk nama yang muncul.
+- Akun yang dipakai menambang kripto ditandai di daftar dan tetap dikenali walau catatan aktivitasnya sudah tergeser. Bisa dipilih lagi seminggu setelah berhenti.
+
 ## 1.3.0
 
 - Kotak balasan: asisten bisa mencari dan membaca balasan akun lain sendiri, seperti konektor Gmail, tanpa pesan apa pun dikirim ke chatnya. Bisa juga disuruh memantau akun atau topik tertentu.

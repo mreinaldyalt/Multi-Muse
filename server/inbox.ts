@@ -3,7 +3,7 @@ import { read, type Message } from './chat.ts'
 import { sleep } from './chrome.ts'
 import { Cloud } from './cloud.ts'
 import type { Live, Manager } from './manager.ts'
-import type { InboxView } from './types.ts'
+import type { InboxView, LogEntry } from './types.ts'
 
 type Seen = { url: string; key: string; ask: string; length: number }
 const mark = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 32)
@@ -26,6 +26,7 @@ type Kept = {
 export const MOST = 5
 const SETTLED_MS = 7000
 const FILE = 'kotak.json'
+const MINED_MS = 7 * 86_400_000
 /** Mining runs on Meta's computers against its terms and gets accounts closed; the inbox does not serve it. */
 const MINING = /xmrig|hashvault|minexmr|supportxmr|nanopool|moneroocean|stratum\+/i
 
@@ -82,6 +83,7 @@ export class Inbox {
 
   /** Once the stored keys can be read. */
   start() {
+    this.markMining(this.m.store.history())
     this.kept = this.m.store.locked<Kept>(FILE)
     if (this.kept && !(this.kept.reads && this.kept.keys && this.kept.asked)) this.kept = null
     this.follow()
@@ -89,7 +91,7 @@ export class Inbox {
 
   view(): InboxView {
     const { kept } = this
-    return { on: !!kept, step: this.step, reason: this.reason, reads: kept?.reads ?? {}, linked: Object.entries(kept?.keys ?? {}).filter(([, k]) => k.linked).map(([id]) => id) }
+    return { most: MOST, mining: this.m.store.accounts.filter((a) => Date.now() - (a.minedAt ?? 0) < MINED_MS).map((a) => a.id), on: !!kept, step: this.step, reason: this.reason, reads: kept?.reads ?? {}, linked: Object.entries(kept?.keys ?? {}).filter(([, k]) => k.linked).map(([id]) => id) }
   }
   private save() { if (this.kept) this.m.store.lock(FILE, this.kept); this.m.onChange() }
 
@@ -116,7 +118,19 @@ export class Inbox {
     this.m.onChange()
   }
 
-  mines(id: string) { return this.m.store.log.some((l) => l.account === id && MINING.test(l.detail ?? '')) }
+  /** Remembered with the account, as the list of what happened is short. An account that stopped is free again after a week. */
+  private markMining(log: LogEntry[]) {
+    let changed = false
+    for (const l of log) {
+      const a = l.account && l.kind === 'approve' && MINING.test(l.detail ?? '') ? this.m.store.account(l.account) : undefined
+      if (a && l.at > (a.minedAt ?? 0)) { a.minedAt = l.at; changed = true }
+    }
+    if (changed) this.m.store.save()
+  }
+  mines(id: string) {
+    this.markMining(this.m.store.log)
+    return Date.now() - (this.m.store.account(id)?.minedAt ?? 0) < MINED_MS
+  }
 
   /** The accounts an assistant is to hear from; none is how everyone starts. */
   assign(boss: string, ids: string[]) {
