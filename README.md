@@ -1,0 +1,78 @@
+# Multi Muse
+
+Proyek pribadi, tidak terkait dengan Meta. Folder `data` (login, cookie, riwayat) tidak ikut di repo ini dan jangan pernah dibagikan.
+
+Banyak akun Muse di satu komputer, dikendalikan dari halaman `http://localhost:7788`.
+
+## Menjalankan
+
+Klik dua kali **Multi Muse.exe**. Untuk membukanya dari Desktop, buat shortcut; berkas exe-nya harus tetap di folder ini. Multi Muse terbuka sebagai jendela aplikasi sendiri, dan Muse tampil di dalamnya.
+Butuh Windows, Google Chrome, dan Node.js 22.18 ke atas.
+Program berhenti sendiri setelah jendelanya dan semua jendela Muse ditutup, atau lewat Pengaturan > Matikan.
+
+## Memindahkan login dari HP
+
+1. Di KKCM: Status > Sesi > **Ekspor semua**, lalu pindahkan berkasnya ke komputer ini.
+2. Di sini: **Impor cookie**, pilih berkasnya, lalu Impor.
+3. Hapus berkasnya setelah selesai. Siapa pun yang memegangnya bisa masuk ke akun Anda.
+
+## Layar Muse di panel
+
+Pilih akun di kiri, atau Alt+1 sampai Alt+9. Yang tampil adalah halaman Muse asli dari Chrome, diletakkan pas di dalam
+jendela Multi Muse, jadi gulirnya semulus Chrome biasa. Akun yang sudah pernah dibuka berpindah hampir seketika, sebanyak
+yang muat di RAM. Jendela pembantunya tidak muncul di taskbar atau Alt+Tab.
+
+Panel juga bisa dibuka di browser lain lewat `http://localhost:7788`. Di sana Muse berupa siaran gambar, yang tidak semulus
+jendela aplikasi, dan hanya jalan selama jendela aplikasinya tertutup.
+
+## Asisten
+
+Satu akun bisa disuruh mengatur akun lain lewat chat biasa. Di menu **Asisten**, pilih akunnya, lalu **Buka chat**: Muse yang
+asli terbuka di jendela kecil yang selalu di depan, bisa digeser dan diminimize. Contoh: "sapa akun1 sampai akun5".
+
+Asisten menulis baris `MM>` di jawabannya, dan program ini menjalankannya di latar untuk beberapa akun sekaligus:
+`chat`, `lihat`, `status`, `kuota`, `approve`, `buka`, `tutup`, `tambah`, `nama`, `label`, `sematkan`, `proxy`,
+`lanjutkan`, `hapus`, `pulihkan`, `aktivitas`, `batal`.
+
+- Akun asisten dikirimi satu pesan aturan di awal. Setelah itu, data hanya dikirim kepadanya kalau Anda menanyakannya.
+- Akun yang dihapus asisten disimpan di `data/sampah` bersama loginnya, dan bisa dipulihkan.
+- Asisten tidak bisa menjalankan perintah Windows, membaca cookie, atau membuka berkas di komputer.
+- Akun baru dibuat kosong. Login tetap Anda lakukan sendiri.
+
+## Extension Muse
+
+Extension resmi "Muse from Meta" dipasang per akun di halaman yang sama, dan bekerja di **Jendela Chrome** akun itu untuk
+memakai situs web. Extension menolak alamat lokal, jadi tidak bisa membuka Multi Muse; untuk itu ada Asisten.
+
+## Auto approve
+
+Tombol **Auto approve semua** menyalakannya untuk semua akun. Akun yang tertutup dicek bergiliran di latar tanpa membuka
+jendela. Berapa akun sekaligus tergantung RAM yang kosong, dan lamanya satu putaran tertulis di halaman Kelola akun.
+Izin di akun yang belum kena giliran menunggu sampai gilirannya. Untuk persetujuan langsung, buka akunnya.
+
+## Halaman lain
+
+- **Broadcast**: satu pesan, boleh dengan lampiran sampai 20 MB, ke banyak akun.
+- **Grup**: beberapa akun mengerjakan satu pertanyaan. Bisa menjawab bersamaan, berdiskusi, dipimpin satu akun, atau saling memeriksa.
+- **Antrean**: sampai 200 prompt dibagi ke beberapa akun. Akun yang kuotanya habis dilewati.
+- **Pustaka**: prompt yang bisa diimpor dan diekspor sebagai SKILL.md, dan tautan Muse yang sering dibuka.
+- **Panel akun**: label, sematan, proxy, zona waktu, riwayat kuota, simpan percakapan, dan lanjutkan percakapan di akun lain.
+- **Pengaturan**: cek kuota otomatis, ekspor cookie, dan cadangan berkata sandi.
+
+## Cara kerja
+
+- Satu Chrome khusus, terpisah dari Chrome harian. Tiap akun adalah satu profil dengan cookie dan extension sendiri.
+- Pekerjaan di latar memakai jendela yang disembunyikan dan dibuang setelah selesai. Satu jendela bernama Penjaga
+  tetap ada supaya Chrome tidak berhenti.
+- Akun dengan proxy tersambung lewat perantara lokal milik program ini. Kalau proxynya mati, akun itu tidak punya
+  jaringan sama sekali, jadi tidak pernah keluar lewat alamat asli.
+- Server hanya menerima sambungan dari komputer ini. Selama program menyala, program lain di komputer ini
+  secara teknis bisa mengendalikan Chrome tersebut lewat port debug lokalnya.
+- Tidak ada database. Semua data berupa berkas di folder `data`. Cookie dan alamat proxy di luar Chrome dikunci untuk
+  pengguna Windows ini. Riwayat grup dan antrean tersimpan sebagai teks biasa. Jangan bagikan folder itu.
+
+## Mengubah kode
+
+`npm install`, lalu `npm run check`, `npm test`, `npm run test:chrome` (jendela Chrome akan muncul; `test/desktop.cs` menjalankannya di desktop tersembunyi), `npm run test:screen`, `npm run build`,
+`npm run build:exe` (Multi Muse.exe, dari `server/launcher.cs`). Pesan program ada di `data/program.log`.
+Server: `server/` (TypeScript, dijalankan langsung oleh Node). Panel: `web/` (Svelte).

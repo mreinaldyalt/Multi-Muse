@@ -1,0 +1,131 @@
+<script lang="ts">
+  import { app, ask, say, show, status, type AccountView, type Library, type Snapshot } from './panel.svelte.ts'
+  import Native from './Native.svelte'
+  import Screen from './Screen.svelte'
+
+  let { data, id, onimport }: { data: Snapshot; id: string; onimport: () => void } = $props()
+  const FILTERS: [string, string, (a: AccountView) => boolean][] = [
+    ['semua', 'Semua', () => true],
+    ['terbuka', 'Terbuka', (a) => a.phase !== 'closed' && !a.hidden],
+    ['perhatian', 'Perlu dilihat', (a) => (a.waiting && !a.autoApprove) || a.login === 'out' || a.login === 'blocked'],
+  ]
+  let filter = $state('semua'), query = $state('')
+  let narrow = $state(localStorage.getItem('sempit') === '1')
+  let shelf = $state<Library>({ prompts: [], links: [] })
+  let sheet = $state<'' | 'lanjut' | 'tautan'>('')
+  let to = $state(''), wish = $state(''), link = $state(''), working = $state('')
+
+  const numbered = $derived(data.accounts.map((a, i) => ({ a, n: i + 1 })))
+  const test = $derived(FILTERS.find(([k]) => k === filter)![2])
+  const rows = $derived(numbered.filter(({ a }) => test(a) && [a.name, ...(a.tags ?? [])].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
+    .sort((x, y) => Number(!!y.a.pinned) - Number(!!x.a.pinned)))
+  const current = $derived(data.accounts.find((a) => a.id === id) ?? null)
+  const asking = $derived(data.accounts.filter((a) => a.waiting && !a.autoApprove && a.id !== id))
+  const usable = $derived(data.accounts.filter((a) => a.id !== id && a.login !== 'out' && a.login !== 'blocked').sort((x, y) => (x.usage?.weekly ?? 50) - (y.usage?.weekly ?? 50)))
+  const best = $derived(data.accounts.filter((a) => a.login === 'in' && a.usage?.weekly !== undefined).sort((x, y) => x.usage!.weekly! - y.usage!.weekly!)[0])
+  const open = $derived(data.accounts.filter((a) => a.phase !== 'closed' && !a.hidden).length)
+  const rev = $derived(data.revs.library)
+  $effect(() => { void rev; void ask<Library>('library/get').then((r) => { if (r) shelf = r }) })
+  $effect(() => { void id; sheet = ''; wish = '' })
+  $effect(() => localStorage.setItem('sempit', narrow ? '1' : '0'))
+  const tone = (used: number) => (used >= 90 ? 'bad' : used >= 70 ? 'wait' : 'live')
+
+  async function run(what: string, action: string, body: object) {
+    working = what
+    const r = await ask(action, body)
+    working = ''
+    return r
+  }
+  async function handoff() {
+    const goal = usable.find((a) => a.id === to) ?? usable[0]
+    if (!await run('lanjut', 'account/handoff', { from: id, to: goal.id, wish })) return
+    say(`Sudah ditulis di kotak pesan ${goal.name}. Periksa lalu kirim`)
+    show(goal.id)
+  }
+  async function keep() {
+    if (await ask('library/link', { url: link, title: '' })) link = ''
+  }
+  async function toWindow() {
+    if (await run('jendela', 'account/open', { id })) say('Akun dibuka di jendela Chrome')
+  }
+</script>
+
+<div class={['work', { narrow }]}>
+  <aside aria-label="Akun">
+    {#if !narrow}
+      <input id="saring" type="search" placeholder="Cari akun" aria-label="Cari akun" bind:value={query} />
+      <div class="filters" role="group" aria-label="Saring akun">{#each FILTERS as [key, label, match]}
+        <button class="bare" aria-pressed={filter === key} onclick={() => (filter = key)}>{label} <span class="soft">{data.accounts.filter(match).length}</span></button>{/each}</div>
+      {#each asking.slice(0, 3) as a (a.id)}<button class="asking" onclick={() => show(a.id)}><span>{a.name} menunggu izin</span><b>Buka</b></button>{/each}
+    {/if}
+    <nav>
+      {#each rows as { a, n } (a.id)}
+        {@const s = status(a)}
+        <a href="#muse/{a.id}" aria-current={a.id === id ? 'page' : undefined} title={narrow ? `${a.name}. ${s.text}` : undefined}>
+          <span class="mark" style:background={a.color}>{n}<i class={s.tone}></i></span>
+          {#if !narrow}<span class="who"><b>{a.name}</b><small class={s.tone}>{s.text}</small></span>
+            {#if a.usage?.weekly !== undefined}<span class="quota" title="Kuota mingguan terpakai"><i><i class={tone(a.usage.weekly)} style:width="{a.usage.weekly}%"></i></i>{a.usage.weekly}%</span>{/if}{/if}
+        </a>
+      {:else}<p class="soft none">{data.accounts.length ? 'Tidak ada yang cocok' : 'Belum ada akun'}</p>{/each}
+    </nav>
+    <footer><button class="bare" onclick={() => (narrow = !narrow)} aria-label={narrow ? 'Lebarkan daftar akun' : 'Sempitkan daftar akun'}>{narrow ? '»' : '« Sempitkan'}</button>{#if !narrow}<span class="soft">{open} siap pindah</span>{/if}</footer>
+  </aside>
+
+  <section>
+    {#if current}
+      <div class="bar">
+        {#if !current.window}<span class="pair">{#each [['back', '←', 'Kembali'], ['forward', '→', 'Maju'], ['reload', '↻', 'Muat ulang'], ['home', '⌂', 'Halaman utama Muse']] as [where, sign, label]}<button class="bare icon" aria-label={label} title={label} onclick={() => ask('screen/go', { id, to: where })}>{sign}</button>{/each}</span>{/if}
+        <h1>{current.name}</h1>
+        <label class="auto"><input class="switch" type="checkbox" role="switch" checked={current.autoApprove} onchange={(e) => ask('account/change', { id, autoApprove: e.currentTarget.checked })} />Auto approve</label>
+        <span class="gap"></span>
+        <button disabled={current.measuring} onclick={() => run('kuota', 'account/usage', { id })}>{current.measuring ? 'Memeriksa kuota' : current.usage?.weekly !== undefined ? `Kuota ${current.usage.weekly}%` : 'Cek kuota'}</button>
+        {#if best && best.id !== id}<button title="{best.name}, {best.usage!.weekly}% terpakai" onclick={() => show(best.id)}>Kuota terlonggar</button>{/if}
+        {#if usable.length}<button aria-expanded={sheet === 'lanjut'} onclick={() => (sheet = sheet === 'lanjut' ? '' : 'lanjut')}>Lanjutkan di akun lain</button>{/if}
+        <button aria-expanded={sheet === 'tautan'} onclick={() => (sheet = sheet === 'tautan' ? '' : 'tautan')}>Tautan</button>
+        {#if !current.window}<button disabled={!!working} title={app ? 'Untuk memasang dan memakai extension Muse' : 'Untuk memasang extension atau memakai mikrofon'} onclick={toWindow}>Jendela Chrome</button>{/if}
+      </div>
+      {#if sheet === 'lanjut'}
+        <div class="sheet"><select aria-label="Akun tujuan" value={usable.some((a) => a.id === to) ? to : usable[0]?.id} onchange={(e) => (to = e.currentTarget.value)}>{#each usable as a}<option value={a.id}>{a.name}{a.usage?.weekly !== undefined ? `, ${a.usage.weekly}% terpakai` : ''}</option>{/each}</select>
+          <input id="lanjut-pesan" aria-label="Yang harus dikerjakan berikutnya" placeholder="Yang harus dikerjakan berikutnya" bind:value={wish} /><button class="main" disabled={!!working} onclick={handoff}>{working === 'lanjut' ? 'Memindahkan' : 'Pindahkan'}</button></div>
+      {:else if sheet === 'tautan'}
+        <div class="sheet links">{#each shelf.links as l (l.id)}<button onclick={() => { sheet = ''; void ask('account/visit', { id, url: l.url }) }}>{l.title}</button>{/each}
+          <input id="tautan-baru" type="url" aria-label="Tautan baru" placeholder="https://muse.ai/... untuk disimpan" bind:value={link} onkeydown={(e) => { if (e.key === 'Enter') void keep() }} /><button disabled={!link} onclick={keep}>Simpan</button></div>
+      {/if}
+      {#if shelf.prompts.length && !current.window}
+        <div class="prompts"><span class="soft">Prompt</span>{#each shelf.prompts.slice(0, 12) as p (p.id)}<button title="Ditaruh di kotak pesan, belum dikirim" disabled={!!working} onclick={() => run('prompt', 'account/compose', { id, text: p.text })}>{p.name}</button>{/each}</div>
+      {/if}
+      {#if current.window}
+        <div class="empty"><h2>{current.name} sedang terbuka di jendela Chrome</h2><p class="soft">Satu akun hanya bisa tampil di satu tempat.</p>
+          <div class="pair"><button class="main" onclick={() => ask('account/close', { id })}>Pindahkan ke sini</button><button onclick={() => ask('account/open', { id })}>Tampilkan jendelanya</button></div></div>
+      {:else}{#key id}{#if app}<Native account={current} />{:else}<Screen account={current} />{/if}{/key}{/if}
+    {:else}
+      <div class="empty">{#if data.accounts.length}<h2>Pilih akun di kiri</h2><p class="soft">Layar Muse-nya tampil di sini. Alt+1 sampai Alt+9 berpindah ke sembilan akun pertama.</p>
+        {:else}<h2>Belum ada akun</h2><p class="soft">Impor cookie dari KKCM, lalu semua akun muncul di kiri.</p><button class="main" onclick={onimport}>Impor cookie dari KKCM</button>{/if}</div>
+    {/if}
+  </section>
+</div>
+
+<style>
+  .work { display: grid; grid-template-columns: 264px minmax(0, 1fr); height: 100% } .work.narrow { grid-template-columns: 60px minmax(0, 1fr) }
+  aside { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); background: var(--side) }
+  aside > input { width: auto !important; margin: 12px 12px 8px }
+  .filters { display: flex; flex-wrap: wrap; padding: 0 6px 6px } .filters button { min-height: 28px; padding: 0 7px; font-size: 13px; color: var(--soft) } .filters button[aria-pressed='true'] { color: var(--ink); background: var(--hover) }
+  .asking { justify-content: space-between; margin: 0 12px 8px; border-color: transparent; background: var(--wait-bg); color: var(--wait) }
+  nav { flex: 1; overflow-y: auto; padding: 2px 8px; scrollbar-width: thin }
+  nav a { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 4px 8px; border-radius: 7px; color: inherit; text-decoration: none }
+  nav a:hover { background: var(--hover) } nav a[aria-current] { background: var(--bg); box-shadow: inset 0 0 0 1px var(--edge) }
+  .narrow nav { padding: 8px 6px } .narrow nav a { justify-content: center }
+  .mark { position: relative; flex: none; display: grid; place-content: center; min-width: 28px; height: 28px; padding: 0 4px; border-radius: 6px; color: #fff; font-weight: 650; font-size: 13px }
+  .mark > i { position: absolute; right: -3px; bottom: -3px; width: 10px; height: 10px; border: 2px solid var(--side); border-radius: 50%; background: var(--soft) } .mark > i.off, .mark > i.calm { display: none } .mark > i.live { background: var(--live) } .mark > i.wait { background: var(--wait) } .mark > i.bad { background: var(--bad) }
+  .who { flex: 1 } .who b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap } small { display: block; font-size: 12.5px; color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap } small.wait { color: var(--wait) } small.bad { color: var(--bad) } small.live { color: var(--live) }
+  .quota { flex: none; width: 40px; font-size: 12.5px; color: var(--soft); text-align: right } .quota > i { display: block; height: 4px; margin-bottom: 3px; border-radius: 2px; background: var(--line); overflow: hidden } .quota i i { display: block; height: 100% } .quota .live { background: var(--live) } .quota .wait { background: var(--wait) } .quota .bad { background: var(--bad) }
+  footer { display: flex; align-items: center; justify-content: space-between; padding: 6px 12px 6px 6px; border-top: 1px solid var(--line); font-size: 13px } .none { padding: 14px 8px }
+  section { display: flex; flex-direction: column; min-height: 0 }
+  .bar { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 6px 12px; border-bottom: 1px solid var(--line); flex-wrap: wrap } .bar > * { flex: none } .bar button { min-height: 32px; padding: 0 11px } .gap { flex: 1 !important }
+  .bar h1 { font-size: 16px; padding: 0 4px } .icon { width: 32px; padding: 0 !important; font-size: 17px } .auto { display: flex; align-items: center; gap: 8px; color: var(--soft); cursor: pointer } .pair { display: flex; gap: 8px } .bar .pair { gap: 0 }
+  .bar button[aria-expanded='true'] { background: var(--hover) }
+  .sheet, .prompts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line) } .sheet { background: var(--side) } .sheet select { width: 220px } .sheet input { flex: 1 1 220px; width: auto }
+  .prompts { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-block: 6px } .prompts button { flex: none; min-height: 28px; padding: 0 10px; font-size: 13px }
+  .empty { margin: auto; padding: 32px; justify-items: center; text-align: center } .empty h2 { font-size: 20px }
+  @media (max-width: 760px) { .work, .work.narrow { grid-template-columns: 56px minmax(0, 1fr) } aside > input, .filters, .asking, .who, .quota, footer { display: none } nav { padding: 6px 4px } nav a { justify-content: center } }
+</style>

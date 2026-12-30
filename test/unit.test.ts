@@ -1,0 +1,148 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { Approver } from '../server/approve.ts'
+import { chooseBrowser } from '../server/browser.ts'
+import { encodeCookies, nameFromFile, parseCookies, toChrome } from '../server/cookies.ts'
+import { nextToLook, parseUsage, Proof, type Signal } from '../server/rules.ts'
+import { size, toChrome as input } from '../server/screen.ts'
+import { Store } from '../server/store.ts'
+
+const NOW = 1_800_000_000
+// Exactly the fields KKCM's CookieTransfer writes.
+const phone = (name: string, extra = {}) => ({
+  domain: '.muse.ai', name, value: 'v-' + name, path: '/', secure: true, httpOnly: true, hostOnly: false,
+  sameSite: 'unspecified', session: false, storeId: null, expirationDate: NOW + 1000, ...extra,
+})
+
+test('reads a KKCM bundle: every account keeps its name', () => {
+  const file = JSON.stringify({ format: 'kkcm-cookies', version: 1, accounts: [
+    { account: 'Akun 1', cookies: [phone('session_token'), phone('locale')] }, { account: 'Owo', cookies: [phone('session_token')] }] })
+  const got = parseCookies(file, 'x', NOW)
+  assert.deepEqual(got.map((a) => [a.account, a.cookies.length]), [['Akun 1', 2], ['Owo', 1]])
+  // The phone marks all as httpOnly without knowing; only credentials keep it.
+  assert.deepEqual(got[0].cookies.map((c) => c.httpOnly), [true, false])
+  assert.deepEqual(got[0].cookies.map((c) => (toChrome(c) as any).url), ['https://muse.ai/', 'https://muse.ai/'])
+})
+
+test('reads a KKCM single-account list and names it after the file', () => {
+  const [got] = parseCookies('\uFEFF' + JSON.stringify([phone('session_token')]), nameFromFile('kkcm-akun-1.json'), NOW)
+  assert.equal(got.account, 'Akun 1')
+  assert.equal(got.cookies.length, 1)
+})
+
+test('drops expired cookies and other sites, and takes milliseconds', () => {
+  const [got] = parseCookies(JSON.stringify([phone('a', { expirationDate: NOW - 5 }), phone('b', { domain: '.bank.example' }),
+    phone('c', { domain: 'notmuse.ai' }), phone('d', { expirationDate: (NOW + 50) * 1000 })]), 'x', NOW)
+  assert.deepEqual([got.expired, got.foreign, got.cookies.map((c) => [c.name, c.expires])], [1, 2, [['d', NOW + 50]]])
+})
+
+test('__Host- cookies go in by address, others by domain', () => {
+  const [got] = parseCookies(JSON.stringify([phone('__Host-sid'), phone('datr')]), 'x', NOW)
+  const [host, plain] = got.cookies.map(toChrome) as any[]
+  assert.equal(host.url, 'https://muse.ai/')
+  assert.equal(host.domain, undefined)
+  assert.equal(plain.domain, '.muse.ai')
+})
+
+test('reads cookies.txt, Playwright state and a Cookie header', () => {
+  const txt = `# Netscape HTTP Cookie File\n#HttpOnly_.muse.ai\tTRUE\t/\tTRUE\t${NOW + 9}\tsid\tabc\nmuse.ai\tFALSE\t/\tTRUE\t0\tt\t1\n`
+  assert.deepEqual(parseCookies(txt, 'x', NOW)[0].cookies.map((c) => [c.name, c.httpOnly, c.hostOnly, c.expires]), [['sid', true, false, NOW + 9], ['t', false, true, undefined]])
+  const state = JSON.stringify({ cookies: [{ name: 's', value: '1', domain: '.muse.ai', path: '/', expires: -1, httpOnly: true, secure: true, sameSite: 'Lax' }], origins: [] })
+  assert.equal(parseCookies(state, 'x', NOW)[0].cookies[0].sameSite, 'Lax')
+  assert.deepEqual(parseCookies('Cookie: a=1; b=x=y', 'x', NOW)[0].cookies.map((c) => c.value), ['1', 'x=y'])
+})
+
+test('nonsense gives nothing instead of an error', () => {
+  for (const bad of ['', '{', '[1,null,"x"]', 'halo dunia', '{"accounts":[null]}']) assert.equal(parseCookies(bad, 'x', NOW).flatMap((a) => a.cookies).length, 0)
+})
+
+test('an export can be imported again unchanged', () => {
+  const first = parseCookies(JSON.stringify([phone('session_token'), phone('__Host-a'), phone('k', { sameSite: 'no_restriction', storeId: '0' })]), 'A', NOW)[0]
+  const again = parseCookies(encodeCookies([{ name: 'A', cookies: first.cookies }, { name: 'B', cookies: first.cookies }]), 'x', NOW)
+  assert.deepEqual(again.map((a) => a.account), ['A', 'B'])
+  assert.deepEqual(again[1].cookies, first.cookies)
+})
+
+test('proof of sending needs more than one empty look', () => {
+  const s: Signal = { found: false, composerPresent: true, composerClear: true, composerTextGone: true, composerHasText: false, isLogin: false, sendState: 'disabled', url: 'u' }
+  const p = new Proof()
+  assert.equal(p.add(s, 'u'), false)
+  assert.equal(p.add(s, 'u'), true)
+  assert.equal(new Proof().add({ ...s, found: true }, 'u'), true)
+  assert.equal(new Proof().add({ ...s, found: true, isLogin: true }, 'u'), false)
+})
+
+test('the longest-resting account is looked at first, and only when due', () => {
+  const resting = [{ id: 'a', restedAt: 5000 }, { id: 'b', restedAt: 1000 }]
+  assert.equal(nextToLook(resting, 'balanced', 50_000), null)
+  assert.equal(nextToLook(resting, 'balanced', 92_000), 'b')
+  assert.equal(nextToLook(resting, 'light', 92_000), null)
+})
+
+test('reads the usage page', () => {
+  const u = parseUsage('Settings\nUsage\nFree plan\n42% used\nWeekly limit resets on Jan 4\nAdditional tokens\n10% used (1.2B tokens left)', 1)
+  assert.deepEqual(u, { at: 1, plan: 'Free', weekly: 42, reset: 'Jan 4', extraUsed: 10, extra: '1.2B' })
+  assert.equal(parseUsage('Usage nothing', 1), null)
+})
+
+test('a card is approved after two equal looks, once, and never when switched off', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1e12 })
+  const clicks: string[] = [], notes: string[] = []
+  let on = true, text = 'Izinkan membaca'
+  const page = {
+    run: async (step: string, args: any) => step === 'scan' ? { cards: [{ id: '1', text, detail: text }] } : (clicks.push(args.text), { ok: true, how: 'once' }),
+    active: () => on, note: (n: string) => { notes.push(n) },
+  }
+  const a = new Approver()
+  await a.scan(page)
+  text = 'Izinkan membaca semua email?' // still being written
+  t.mock.timers.tick(3000); await a.scan(page)
+  assert.equal(clicks.length, 0)
+  t.mock.timers.tick(3000); await a.scan(page)
+  t.mock.timers.tick(3000); await a.scan(page)
+  assert.deepEqual(clicks, ['Izinkan membaca semua email?'])
+  on = false; text = 'lain'
+  for (let i = 0; i < 3; i++) { t.mock.timers.tick(3000); assert.equal(await a.scan(page), true) }
+  assert.equal(clicks.length, 1)
+})
+
+test('a runaway loop of cards is cut off at twenty', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1e12 })
+  let n = 0, clicks = 0
+  const a = new Approver()
+  const page = { run: async (step: string) => step === 'scan' ? { cards: [{ id: String(n), text: 'x' + n, detail: '' }] } : (clicks++, { ok: true, how: 'once' }), active: () => true, note() {} }
+  for (n = 0; n < 30; n++) { await a.scan(page); t.mock.timers.tick(2500); await a.scan(page) }
+  assert.equal(clicks, 20)
+})
+
+test('a damaged data file is set aside, not overwritten', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mm-'))
+  try {
+    writeFileSync(join(dir, 'accounts.json'), '{"accounts": [')
+    const store = new Store(dir)
+    store.save()
+    assert.deepEqual(store.accounts, [])
+    assert.ok(readdirSync(dir).some((f) => f.includes('.rusak-')))
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('the panel opens in the browser the user has open, else the default', () => {
+  const brave = 'default|"C:\\B\\brave.exe" --single-argument %1', edge = 'open|C:\\E\\msedge.exe', chrome = 'open|C:\\G\\chrome.exe'
+  assert.equal(chooseBrowser([brave, edge].join('\r\n'), false), 'C:\\E\\msedge.exe')
+  assert.equal(chooseBrowser([brave, edge, 'open|C:\\b\\Brave.exe'].join('\n'), false), 'C:\\b\\Brave.exe')
+  assert.equal(chooseBrowser(brave, false), 'C:\\B\\brave.exe')
+  assert.equal(chooseBrowser([brave, chrome].join('\n'), true), 'C:\\B\\brave.exe')
+  assert.equal(chooseBrowser('', false), null)
+})
+
+test('the panel can only use mouse, keys and text on a page, within limits', () => {
+  assert.equal(input({ t: 'cdp', k: 'Network.getCookies' }), null)
+  assert.equal(input({ t: 'mouse', k: 'dragStart', x: 1, y: 1 }), null)
+  assert.equal(input({ t: 'text', text: '' }), null)
+  assert.deepEqual(input({ t: 'mouse', k: 'mousePressed', x: 'x', y: 9e9, down: true, n: 99 }), ['Input.dispatchMouseEvent', { type: 'mousePressed', x: 0, y: 4000, modifiers: 0, button: 'left', buttons: 1, clickCount: 3 }])
+  assert.deepEqual(input({ t: 'key', k: 'rawKeyDown', key: 'a', code: 'KeyA', vk: 65, mod: 2, text: 'a' }), ['Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: 2, autoRepeat: false }])
+  assert.deepEqual(size('100', undefined, '9'), { width: 320, height: 800, scale: 2 })
+})

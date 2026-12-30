@@ -1,0 +1,188 @@
+// Looks after the windows Multi Muse works in: keeps them off the taskbar and out of Alt+Tab, and lays the one being used
+// over its place in the panel, without tabs and address bar. Orders come in as lines: show, hide, end.
+// Those start out minimised with an empty page, or are the one that keeps Chrome alive. A window the user asks for never
+// does, as it opens with a page of ours, so it is left alone.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+
+static class Hide {
+  delegate void Seen(IntPtr hook, uint what, IntPtr window, int obj, int child, uint thread, uint time);
+  delegate bool Each(IntPtr window, IntPtr more);
+  [DllImport("user32")] static extern IntPtr SetWinEventHook(uint from, uint to, IntPtr module, Seen seen, uint process, uint thread, uint flags);
+  [DllImport("user32")] static extern bool EnumWindows(Each each, IntPtr more);
+  [DllImport("user32")] static extern bool ShowWindowAsync(IntPtr window, int how);
+  [DllImport("user32")] static extern bool IsIconic(IntPtr window);
+  [DllImport("user32")] static extern bool IsWindowVisible(IntPtr window);
+  [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+  [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int size);
+  [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int size);
+  [DllImport("user32")] static extern bool GetWindowRect(IntPtr window, out Rect r);
+  [DllImport("user32")] static extern bool ShowWindow(IntPtr window, int how);
+  [DllImport("user32")] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int w, int h, uint flags);
+  [DllImport("user32")] static extern int SetWindowRgn(IntPtr window, IntPtr region, bool draw);
+  [DllImport("gdi32")] static extern IntPtr CreateRectRgn(int l, int t, int r, int b);
+  [DllImport("user32", EntryPoint = "SetWindowLongPtrW")] static extern IntPtr SetLong(IntPtr window, int what, IntPtr value);
+  [DllImport("user32", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr GetLong(IntPtr window, int what);
+  [DllImport("user32")] static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+  [DllImport("user32")] static extern bool RegisterHotKey(IntPtr window, int id, uint with, uint key);
+  [DllImport("user32")] static extern bool UnregisterHotKey(IntPtr window, int id);
+  [DllImport("user32")] static extern IntPtr GetForegroundWindow();
+  struct Rect { public int l, t, r, b; }
+  [DllImport("user32")] static extern int GetMessage(out Message m, IntPtr window, uint from, uint to);
+  [DllImport("user32")] static extern bool PostThreadMessage(uint thread, uint what, IntPtr a, IntPtr b);
+  [DllImport("kernel32")] static extern uint GetCurrentThreadId();
+  [StructLayout(LayoutKind.Sequential)] struct Message { public IntPtr window; public uint what; public IntPtr a, b; public uint time; public int x, y; }
+
+  static uint chrome;
+  static bool joining; // that Chrome was already running: windows there now may be the user's
+  static readonly Dictionary<IntPtr, int> born = new Dictionary<IntPtr, int>();
+  static readonly HashSet<IntPtr> ours = new HashSet<IntPtr>();
+
+  /** Windows by the name the program gave them while they were still empty. */
+  static readonly Dictionary<string, IntPtr> named = new Dictionary<string, IntPtr>();
+  static readonly Queue<string> orders = new Queue<string>();
+  static IntPtr panel, shown;
+  static int[] place; // in the panel's page: left, top, width, height; size of that page; then of Muse's own window the border and what is above its page
+  static bool keys;
+
+  static void Say(string text) { try { Console.Out.WriteLine(text); Console.Out.Flush(); } catch { } }
+
+  static void Lay() {
+    Rect p;
+    if (shown == IntPtr.Zero || !GetWindowRect(panel, out p) || IsIconic(panel)) return;
+    // Measured here: a page is sometimes told an old size of its own window. The border is as wide on three sides.
+    int side = Math.Max(0, (p.r - p.l - place[4]) / 2), left = p.l + side, top = p.b - side - place[5];
+    SetWindowPos(shown, IntPtr.Zero, left + place[0] - place[6], top + place[1] - place[7], place[2] + 2 * place[6], place[3] + place[7] + place[6], 0x10);
+  }
+
+  static void Away(IntPtr window) {
+    ShowWindow(window, 0);
+    SetLong(window, -8, IntPtr.Zero); // or it would go together with the panel
+  }
+
+  static void Obey(string order) {
+    var w = order.Split(' ');
+    IntPtr window;
+    if (w[0] == "show" && named.TryGetValue(w[1], out window)) {
+      IntPtr old = shown;
+      if (panel == IntPtr.Zero) EnumWindows((h, more) => { Look(h); return true; }, IntPtr.Zero);
+      if (panel == IntPtr.Zero) { Say("nopanel"); return; }
+      place = Array.ConvertAll(w[2].Split(','), int.Parse);
+      if (old != window) {
+        SetLong(window, -8, panel);
+        SetLong(window, -20, new IntPtr((GetLong(window, -20).ToInt64() | 0x80) & ~0x40000L));
+      }
+      shown = window;
+      SetWindowRgn(window, CreateRectRgn(place[6], place[7], place[6] + place[2], place[7] + place[3]), true);
+      Lay();
+      ShowWindow(window, 4);
+      if (old != window && old != IntPtr.Zero) Away(old);
+      Rect now;
+      GetWindowRect(window, out now);
+      Say("shown " + w[1] + " " + (now.r - now.l) + " " + (now.b - now.t));
+    } else if (w[0] == "hide" && shown != IntPtr.Zero) { window = shown; shown = IntPtr.Zero; Away(window); }
+    Keys(GetForegroundWindow());
+  }
+
+  /** Alt+1 to Alt+9 change accounts, also while the typing goes to Muse; only as long as one of the two is in front. */
+  static void Keys(IntPtr front) {
+    bool want = front != IntPtr.Zero && (front == panel || front == shown);
+    if (want == keys) return;
+    keys = want;
+    for (int i = 1; i < 10; i++) if (want) RegisterHotKey(IntPtr.Zero, i, 1, (uint)(0x30 + i)); else UnregisterHotKey(IntPtr.Zero, i);
+  }
+
+  static bool Starts(string text, params string[] with) { foreach (var w in with) if (text.StartsWith(w)) return true; return false; }
+
+  static void Look(IntPtr window) {
+    uint process;
+    GetWindowThreadProcessId(window, out process);
+    if (process != chrome) return;
+    if (window == panel) { Lay(); return; }
+    if (window == shown) return;
+    if (!ours.Contains(window)) {
+      if (!IsWindowVisible(window)) return;
+      var text = new StringBuilder(256);
+      GetClassName(window, text, 256);
+      if (!text.ToString().StartsWith("Chrome_WidgetWin_")) return;
+      if (!born.ContainsKey(window)) born[window] = Environment.TickCount - (joining ? 60000 : 0);
+      GetWindowText(window, text, 256);
+      string title = text.ToString();
+      if (Starts(title, "mf:")) {
+        // Stays above the panel, and can still be moved and minimised.
+        SetWindowPos(window, new IntPtr(-1), 0, 0, 0, 0, 0x13);
+        Say("floated " + title.Substring(3).Split(' ')[0]);
+        return;
+      }
+      if (title == "Multi Muse") { panel = window; return; }
+      // Named by the program: ours, however late it is noticed.
+      bool called = Starts(title, "mm:");
+      if (!called && !IsIconic(window)) return;
+      bool work = called || Starts(title, "Penjaga Multi Muse") || (Starts(title, "localhost:") && title.Contains("/guard"))
+        || (Environment.TickCount - born[window] < 3000 && Starts(title, "about:blank"));
+      if (!work) return;
+      ours.Add(window);
+    }
+    if (IsWindowVisible(window)) ShowWindowAsync(window, 0);
+    var name = new StringBuilder(128);
+    GetWindowText(window, name, 128);
+    var given = name.ToString();
+    if (given.StartsWith("mm:")) {
+      given = given.Substring(3).Split(' ')[0];
+      if (!named.ContainsKey(given)) { named[given] = window; Say("named " + given); }
+    }
+  }
+
+  static int Main(string[] args) {
+    SetProcessDpiAwarenessContext(new IntPtr(-4));
+    chrome = uint.Parse(args[0]);
+    bool first;
+    var only = new Mutex(true, "MultiMuse-" + chrome, out first);
+    if (!first) try { if (!only.WaitOne(4000)) return 0; } catch (AbandonedMutexException) { }
+    joining = args.Length > 1;
+    Seen seen = (hook, what, window, obj, child, thread, time) => {
+      if (obj != 0 || child != 0) return;
+      if (what == 0x8001) {
+        born.Remove(window); ours.Remove(window);
+        if (window == panel) { panel = IntPtr.Zero; shown = IntPtr.Zero; }
+        if (window == shown) shown = IntPtr.Zero;
+        foreach (var n in new List<string>(named.Keys)) if (named[n] == window) named.Remove(n);
+      } else if (what == 3) Keys(window);
+      else Look(window);
+    };
+    SetWinEventHook(0x8001, 0x8002, IntPtr.Zero, seen, chrome, 0, 0);
+    SetWinEventHook(0x0016, 0x0016, IntPtr.Zero, seen, chrome, 0, 0);
+    SetWinEventHook(0x800B, 0x800C, IntPtr.Zero, seen, chrome, 0, 0); // moved, which minimising is, or renamed
+    SetWinEventHook(3, 3, IntPtr.Zero, seen, 0, 0, 0);
+    EnumWindows((window, more) => { Look(window); return true; }, IntPtr.Zero);
+    joining = false;
+    uint main = GetCurrentThreadId();
+    var browser = Process.GetProcessById((int)chrome);
+    browser.EnableRaisingEvents = true;
+    browser.Exited += (a, b) => PostThreadMessage(main, 0x12, IntPtr.Zero, IntPtr.Zero);
+    if (browser.HasExited) return 0;
+    Message m;
+    new Thread(() => {
+      string line;
+      try { while ((line = Console.In.ReadLine()) != null) { lock (orders) orders.Enqueue(line); PostThreadMessage(main, 0x8000, IntPtr.Zero, IntPtr.Zero); } } catch { }
+      PostThreadMessage(main, 0x12, IntPtr.Zero, IntPtr.Zero);
+    }) { IsBackground = true }.Start();
+    while (GetMessage(out m, IntPtr.Zero, 0, 0) > 0) {
+      if (m.what == 0x312) Say("key " + m.a.ToInt64());
+      while (true) {
+        string order;
+        lock (orders) { if (orders.Count == 0) break; order = orders.Dequeue(); }
+        try { Obey(order); } catch (Exception e) { Say("error " + e.Message); }
+      }
+    }
+    // Without the program nobody would put this window away any more.
+    if (shown != IntPtr.Zero) Away(shown);
+    GC.KeepAlive(seen);
+    GC.KeepAlive(only);
+    return 0;
+  }
+}

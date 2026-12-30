@@ -1,0 +1,138 @@
+// The panel in its own window with the real Muse laid in it. Shows that window for a few seconds.
+import assert from 'node:assert/strict'
+import { execFileSync, spawn } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Chrome } from '../server/chrome.ts'
+
+const SITE = 7787, PORT = 7786, HOME = `http://localhost:${PORT}`
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const site = createServer((req, res) => {
+  const who = /(?:^|; )session_token=([^;]+)/.exec(req.headers.cookie ?? '')?.[1]
+  res.setHeader('content-type', 'text/html; charset=utf-8')
+  if (req.url === '/lain') return void res.end('<title>Halaman lain</title><h1>Tab kedua</h1>')
+  res.end(!who ? '<button>Log in</button>' : `<title>Muse</title><style>body{margin:0;font:16px system-ui;background:${who === 'satu' ? '#0a5' : '#a05'}}p{height:60px}</style><main style="display:none"><h1>Halo ${who}</h1><textarea placeholder="Message"></textarea><a id=a target=_blank href="/lain">buka tab</a>${'<p>isi</p>'.repeat(200)}</main><script>requestAnimationFrame(()=>requestAnimationFrame(()=>{document.querySelector('main').style.display=''}))</script>`)
+}).listen(SITE, '127.0.0.1')
+
+const data = mkdtempSync(join(tmpdir(), 'mm-stage-'))
+const program = spawn(process.execPath, ['server/main.ts'], { env: { ...process.env, MM_DATA: data, MM_PORT: String(PORT), MM_MUSE: `http://127.0.0.1:${SITE}/` }, stdio: 'inherit' })
+const call = async (action: string, body: object = {}) => {
+  const r = await fetch(`${HOME}/api/${action}`, { method: 'POST', headers: { 'x-multi-muse': '1' }, body: JSON.stringify(body) }), answer = await r.json() as any
+  if (!r.ok) throw new Error(`${action}: ${answer.error}`)
+  return answer
+}
+const until = async (what: string, look: () => any, limit = 15) => {
+  const from = Date.now()
+  for (;;) {
+    const got = await look()
+    if (got) { console.log(`ok  ${what} (${((Date.now() - from) / 1000).toFixed(2)}s)`); return got }
+    if (Date.now() - from > limit * 1000) throw new Error('Tidak tercapai: ' + what + ' ' + JSON.stringify(windows?.()) + ' ' + await meter?.())
+    await sleep(25)
+  }
+}
+// Windows of our Chrome that are on screen: title and rectangle, the one on top first.
+const LOOK = `Add-Type 'using System;using System.Text;using System.Runtime.InteropServices;public class W{public struct R{public int l,t,r,b;}public delegate bool E(IntPtr h,IntPtr l);[DllImport("user32")]public static extern bool EnumWindows(E e,IntPtr l);[DllImport("user32")]public static extern bool IsWindowVisible(IntPtr h);[DllImport("user32")]public static extern int GetWindowThreadProcessId(IntPtr h,out int p);[DllImport("user32")]public static extern bool GetWindowRect(IntPtr h,out R r);[DllImport("user32")]public static extern bool SetProcessDPIAware();[DllImport("user32",CharSet=CharSet.Unicode)]public static extern int GetWindowText(IntPtr h,StringBuilder s,int n);public static string N(int q){string r="";EnumWindows((h,l)=>{int p;GetWindowThreadProcessId(h,out p);if(p==q&&IsWindowVisible(h)){var s=new StringBuilder(200);GetWindowText(h,s,200);R o;GetWindowRect(h,out o);r+=s+"|"+o.l+"|"+o.t+"|"+(o.r-o.l)+"|"+(o.b-o.t)+"\\n";}return true;},IntPtr.Zero);return r;}}'; [void][W]::SetProcessDPIAware(); `
+let failed = false, meter: undefined | (() => Promise<unknown>), windows: undefined | (() => { title: string; x: number; y: number; w: number; h: number }[])
+const chrome = new Chrome(join(data, 'chrome'));
+(chrome as any).hideWindows = async () => {}
+try {
+  await until('program menyala', () => fetch(HOME + '/api/ping').then(() => true, () => false))
+  const add = async (name: string) => {
+    const { id } = await call('account/add', { name })
+    writeFileSync(join(data, 'import', id + '.json'), JSON.stringify([{ domain: '127.0.0.1', name: 'session_token', value: name.toLowerCase(), path: '/', secure: false, httpOnly: true, hostOnly: true }]))
+    return id as string
+  }
+  const one = await add('Satu'), two = await add('Dua')
+  await until('jendela aplikasi terbuka', async () => (chrome.running || await chrome.join()) && [...chrome.targets.values()].some((t) => t.url.startsWith(HOME + '/?app')))
+  const panel = () => [...chrome.targets.values()].find((t) => t.url.startsWith(HOME + '/?app'))!.targetId
+  const js = async (tab: string, expression: string) => (await chrome.page(tab, 'Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result?.value
+  const pid = (await chrome.send('SystemInfo.getProcessInfo')).processInfo.find((p: any) => p.type === 'browser').id
+  windows = () => execFileSync('powershell', ['-NoProfile', '-Command', LOOK + `[W]::N(${pid})`]).toString().trim().split(/\r?\n/).filter(Boolean).map((l) => { const [title, x, y, w, h] = l.split('|'); return { title, x: +x, y: +y, w: +w, h: +h } })
+  /** How far, in pixels, Muse's page is off the place kept for it: left, top, right, bottom. It has to lie above the panel. */
+  const off = async (who: string) => {
+    const list = windows!(), p = list.findIndex((w) => w.title === 'Multi Muse'), m = list.findIndex((w) => w.title.startsWith('Muse'))
+    if (m < 0 || p < 0 || m > p) return [999]
+    const inside = (w: { x: number; y: number; w: number; h: number }, iw: number, ih: number) => { const side = Math.floor((w.w - iw) / 2); return { x: w.x + side, y: w.y + w.h - side - ih } }
+    const [rx, ry, w, h, iw, ih] = JSON.parse(await js(panel(), `(()=>{const r=document.querySelector('.place').getBoundingClientRect();return JSON.stringify([r.x,r.y,r.width,r.height,innerWidth,innerHeight].map(v=>Math.round(v*devicePixelRatio)))})()`)) as number[]
+    const at = inside(list[p], iw, ih)
+    for (const t of chrome.targets.values()) if (t.url === `http://127.0.0.1:${SITE}/`) {
+      const [name, mw, mh] = JSON.parse(await js(t.targetId, `JSON.stringify([document.querySelector('h1')?.innerText,Math.round(innerWidth*devicePixelRatio),Math.round(innerHeight*devicePixelRatio)])`))
+      if (name !== who) continue
+      const is = inside(list[m], mw, mh), x = is.x - at.x - rx, y = is.y - at.y - ry
+      return [x, y, x + mw - w, y + mh - h]
+    }
+    return [999]
+  }
+  meter = async () => [await off('Halo satu'), await off('Halo dua')].join(' / ')
+  const fits = async (who: string) => (await off(who)).every((n) => Math.abs(n) <= 2)
+  const pick = (n: number) => js(panel(), `document.querySelectorAll('aside nav a')[${n}].click()`)
+  const placed = () => js(panel(), `!!document.querySelector('.place') && !document.querySelector('.place p')`)
+
+  // It may be covered by whatever the user is doing meanwhile.
+  await chrome.page(panel(), 'Emulation.setFocusEmulationEnabled', { enabled: true })
+  await until('daftar akun tampil', () => js(panel(), `document.querySelectorAll('aside nav a').length === 2`))
+  let from = Date.now()
+  await pick(0)
+  await until('akun 1 menempel di panel', placed)
+  await until('pas di tempatnya', () => fits('Halo satu'), 8)
+  assert.equal(windows!().length, 2, 'hanya panel dan Muse yang tampil: ' + JSON.stringify(windows!()))
+  await pick(1)
+  await until('pindah ke akun 2', async () => await placed() && (await js(panel(), 'document.querySelector(".bar h1").innerText')) === 'Dua')
+  await until('akun 2 pas di tempatnya', () => fits('Halo dua'), 8)
+  from = Date.now()
+  await pick(0)
+  await until('kembali ke akun 1', placed)
+  console.log('    ', Date.now() - from, 'ms')
+  assert.ok(await fits('Halo satu'), String(await off('Halo satu')))
+  const back = [...chrome.targets.values()].filter((t) => t.url === `http://127.0.0.1:${SITE}/`)
+  const smooth = await Promise.all(back.map(async (t) => [await js(t.targetId, 'document.querySelector("h1").innerText'), await js(t.targetId, `new Promise(r=>{let n=0,f=performance.now();const s=()=>{n++;performance.now()-f>1000?r(n):requestAnimationFrame(s)};s();setTimeout(()=>r(n),1500)})`)]))
+  console.log('     gambar per detik', JSON.stringify(smooth))
+  const first = back.find((t, i) => smooth[i][0] === 'Halo satu')!.targetId
+  assert.ok(smooth.find((x) => x[0] === 'Halo satu')![1] > 40)
+
+  await js(first, `document.getElementById('a').click()`)
+  await chrome.page(first, 'Runtime.evaluate', { expression: `document.getElementById('a').click()`, userGesture: true })
+  await until('tautan baru menjadi tab di panel', () => js(panel(), `document.querySelectorAll('.tabs span').length >= 2`))
+  await js(panel(), `[...document.querySelectorAll('.tabs [aria-label^=Tutup]')].forEach(b=>b.click())`)
+  await until('tab ditutup', () => js(panel(), `!document.querySelector('.tabs')`))
+
+  const { windowId, bounds } = await chrome.send('Browser.getWindowForTarget', { targetId: panel() })
+  const other = bounds.windowState === 'maximized' ? 'normal' : 'maximized'
+  await chrome.send('Browser.setWindowBounds', { windowId, bounds: { windowState: other } })
+  await until(`ikut saat ukuran panel berubah (${other})`, () => fits('Halo satu'), 8)
+  await chrome.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } })
+  await chrome.send('Browser.setWindowBounds', { windowId, bounds: { left: 120, top: 60, width: 950, height: 600 } })
+  await until('ikut saat panel digeser', () => fits('Halo satu'), 8)
+
+  await js(panel(), `document.querySelector('header button, .import')?.click()`)
+  if (await js(panel(), `!!document.querySelector('dialog[open]')`)) {
+    await until('jendela impor tidak tertutup Muse', () => windows!().length === 1)
+    await js(panel(), `document.querySelector('dialog[open]').close()`)
+    await until('Muse kembali', placed)
+  }
+  await js(panel(), `location.hash='akun'`)
+  await until('halaman lain bebas dari Muse', () => windows!().length === 1)
+  await js(panel(), `location.hash='muse/${one}'`)
+  await until('Muse kembali di panel', async () => await placed() && windows!().length === 2)
+
+  await chrome.send('Target.closeTarget', { targetId: panel() })
+  await until('panel ditutup, tidak ada jendela tersisa', () => windows!().length === 0)
+  await sleep(2500)
+  assert.ok(chrome.running, 'Chrome tetap hidup')
+  await call('show')
+  await until('panel dibuka lagi', () => [...chrome.targets.values()].some((t) => t.url.startsWith(HOME + '/?app')))
+  await chrome.page(panel(), 'Emulation.setFocusEmulationEnabled', { enabled: true })
+  await until('akun terakhir menempel lagi', placed)
+  await until('dan pas lagi', () => fits('Halo satu'), 8)
+} catch (e) {
+  failed = true
+  console.error('GAGAL', e)
+} finally {
+  await call('quit').catch(() => {})
+  await sleep(1800)
+  program.kill()
+  rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
+  process.exit(failed ? 1 : 0)
+}

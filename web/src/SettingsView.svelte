@@ -1,0 +1,77 @@
+<script lang="ts">
+  import { ask, csv, save, saveCookies, say, type Settings, type Snapshot } from './panel.svelte.ts'
+
+  let { data }: { data: Snapshot } = $props()
+  const PACES: [Settings['pace'], string, string][] = [
+    ['fast', 'Cepat', 'Akun dicek bergiliran tanpa jeda. Paling cepat, prosesor paling sibuk'],
+    ['balanced', 'Seimbang', 'Bergiliran. Setelah dicek, tiap akun istirahat minimal 90 detik'],
+    ['light', 'Hemat', 'Bergiliran dengan istirahat minimal 5 menit. Paling ringan'],
+  ]
+  let notify = $state(localStorage.getItem('notif') === '1' && Notification.permission === 'granted')
+  async function toggle(on: boolean) {
+    notify = on && (await Notification.requestPermission()) === 'granted'
+    localStorage.setItem('notif', notify ? '1' : '0')
+    if (on && !notify) say('Chrome menolak notifikasi. Izinkan lewat ikon di sebelah kiri alamat', true)
+  }
+  let password = $state(''), restoring = $state<File | null>(null), working = $state(false)
+  async function backup() {
+    working = true
+    const r = await ask<{ text: string; accounts: number }>('backup/save', { password })
+    if (r) { save(`multi-muse-${new Date().toISOString().slice(0, 10)}.mmbackup`, r.text); say(`${r.accounts} akun dicadangkan`); password = '' }
+    working = false
+  }
+  async function restore() {
+    working = true
+    const r = await ask<{ added: number }>('backup/restore', { text: await restoring!.text(), password })
+    if (r) { say(r.added ? `${r.added} akun dipulihkan` : 'Semua akun di cadangan sudah ada di sini'); password = ''; restoring = null }
+    working = false
+  }
+  async function history() {
+    const r = await ask<{ rows: { id: string; at: number; weekly?: number; extraUsed?: number }[] }>('usage/history')
+    if (!r?.rows.length) return say('Belum ada riwayat kuota')
+    save('riwayat-kuota.csv', csv([['Waktu', 'Akun', 'Terpakai (%)', 'Tambahan terpakai (%)'], ...r.rows.map((x) => [new Date(x.at).toLocaleString('sv-SE'), data.accounts.find((a) => a.id === x.id)?.name ?? 'Akun terhapus', x.weekly ?? '', x.extraUsed ?? ''])]))
+  }
+  const set = (patch: Partial<Settings>) => ask('settings', patch)
+</script>
+
+<section class="view">
+  <h1>Pengaturan</h1>
+  <fieldset><legend>Laju auto approve untuk akun yang tidak tampil</legend>
+    {#each PACES as [key, label, text]}
+      <label class="choice"><input type="radio" name="laju" checked={data.settings.pace === key} onchange={() => set({ pace: key })} /><span><b>{label}</b><small>{text}</small></span></label>
+    {/each}
+    <p class="soft">Jendela yang tampil di layar selalu disetujui langsung. Akun yang Muse-nya sedang bekerja tidak diistirahatkan.</p>
+  </fieldset>
+  <div class="row"><label for="tidur"><b>Tutup akun yang tidak dilihat</b><small>Akun yang baru dibuka tetap siap supaya pindahnya cepat. Yang masih menulis pesan atau bekerja tidak ditutup</small></label>
+    <select id="tidur" value={data.settings.sleepAfter} onchange={(e) => set({ sleepAfter: Number(e.currentTarget.value) })}><option value={5}>Setelah 5 menit</option><option value={10}>Setelah 10 menit</option><option value={30}>Setelah 30 menit</option><option value={0}>Jangan pernah</option></select></div>
+  <div class="row"><label for="lanjut"><b>Lanjutkan auto approve saat program dijalankan</b><small>Berjalan di latar tanpa membuka jendela akun</small></label>
+    <input id="lanjut" class="switch" type="checkbox" role="switch" checked={data.settings.resume} onchange={(e) => set({ resume: e.currentTarget.checked })} /></div>
+  <div class="row"><label for="kuota"><b>Cek kuota otomatis</b><small>Di latar, untuk akun yang sudah login</small></label>
+    <span class="pair"><button onclick={history}>Riwayat CSV</button><select id="kuota" value={data.settings.usageEvery} onchange={(e) => set({ usageEvery: Number(e.currentTarget.value) })}><option value={0}>Tidak</option><option value={6}>Setiap 6 jam</option><option value={12}>Setiap 12 jam</option><option value={24}>Setiap hari</option></select></span></div>
+  <div class="row"><label for="notif"><b>Notifikasi Windows</b><small>Saat akun menunggu izin Anda atau diminta login lagi. Panel ini harus tetap terbuka</small></label>
+    <input id="notif" class="switch" type="checkbox" role="switch" checked={notify} onchange={(e) => toggle(e.currentTarget.checked)} /></div>
+  <div class="row"><label for="tema"><b>Tampilan</b></label>
+    <select id="tema" value={data.settings.theme} onchange={(e) => set({ theme: e.currentTarget.value as Settings['theme'] })}><option value="system">Ikuti Windows</option><option value="light">Terang</option><option value="dark">Gelap</option></select></div>
+  <div class="row"><span><b>Ekspor cookie untuk KKCM</b><small>Semua akun dalam satu berkas tanpa kata sandi</small></span>
+    <button disabled={!data.accounts.length} onclick={() => saveCookies(data.accounts.map((a) => a.id), 'semua akun')}>Ekspor semua</button></div>
+  <div class="row"><span><b>Cadangan berkata sandi</b><small>Akun, login, proxy, grup, dan pustaka. Tanpa kata sandinya berkas ini tidak bisa dibuka lagi</small></span></div>
+  <div class="vault"><input id="sandi" type="password" autocomplete="new-password" aria-label="Kata sandi cadangan" placeholder="Kata sandi, minimal 8 huruf" bind:value={password} />
+    {#if restoring}<button class="main" disabled={working || !password} onclick={restore}>Pulihkan {restoring.name}</button><button onclick={() => (restoring = null)}>Batal</button>
+    {:else}<button disabled={working || password.length < 8 || !data.accounts.length} onclick={backup}>Buat cadangan</button><label class="open"><input id="cadangan" type="file" accept=".mmbackup" onchange={(e) => (restoring = e.currentTarget.files?.[0] ?? null)} />Pulihkan dari berkas</label>{/if}</div>
+  <div class="row"><span><b>Matikan program</b><small>Menutup semua jendela Muse. Login tetap tersimpan</small></span><button onclick={() => ask('quit')}>Matikan</button></div>
+  <p class="soft about">{data.chrome.name} {data.chrome.version}</p>
+</section>
+
+<style>
+  section { max-width: 760px }
+  fieldset { margin: 20px 0 8px; padding: 0; border: 0 }
+  legend { padding: 0 0 6px; font-weight: 650; font-size: 15px }
+  .choice { display: flex; gap: 12px; padding: 10px 0; cursor: pointer } .choice input { flex: none; margin-top: 2px }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 14px 0; border-top: 1px solid var(--line) }
+  .row:first-of-type { margin-top: 18px }
+  b { font-weight: 600 } small { display: block; font-size: 13px; color: var(--soft) }
+  select { width: 180px; flex: none } .switch, button { flex: none }
+  .pair, .vault { display: flex; flex-wrap: wrap; align-items: center; gap: 8px } .vault { padding-bottom: 16px } .vault input[type='password'] { width: 260px }
+  .open { text-decoration: underline; text-underline-offset: 3px; cursor: pointer; padding: 0 6px } .open:focus-within { outline: 2px solid var(--ink) } .open input { position: absolute; width: 1px; height: 1px; opacity: 0 }
+  .about { padding-top: 14px; border-top: 1px solid var(--line); font-size: 13px }
+</style>

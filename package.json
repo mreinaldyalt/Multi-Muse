@@ -1,0 +1,28 @@
+{
+  "name": "multi-muse",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node server/main.ts",
+    "build": "vite build",
+    "build:exe": "powershell -NoProfile -ExecutionPolicy Bypass -File server/build-exe.ps1",
+    "check": "tsc -p tsconfig.json && svelte-check --tsconfig web/tsconfig.json --threshold error",
+    "test": "node --test --test-timeout=20000 test/unit.test.ts test/features.test.ts",
+    "test:chrome": "node test/chrome.ts && node test/work.ts",
+    "test:screen": "node test/screen.ts && node test/stage.ts && node test/assistant.ts"
+  },
+  "devDependencies": {
+    "@fontsource-variable/archivo": "^6.0.1",
+    "@sveltejs/ts-content-mapper": "^0.2.2",
+    "@sveltejs/vite-plugin-svelte": "^7.4.0",
+    "@types/node": "^26.6.12",
+    "svelte": "^5.63.1",
+    "svelte-check": "^4.8.2",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}
