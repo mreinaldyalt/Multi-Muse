@@ -154,6 +154,7 @@ const actions: Record<string, (b: Body) => unknown> = {
   'screen/place': (b) => stage.place(b.id, spot(b)),
   'screen/holes': (b) => stage.holes(b.holes, Math.max(0.5, Math.min(5, Number(b.scale) || 1))),
   'web/go': (b) => web.go(String(b.to ?? ''), b.fresh === true),
+  'web/new': () => web.blank(),
   'web/pick': (b) => web.pick(String(b.id)),
   'web/close': (b) => web.close(String(b.id)),
   'web/move': (b) => web.move(String(b.to)),

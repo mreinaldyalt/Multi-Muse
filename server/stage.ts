@@ -19,6 +19,8 @@ export class Stage {
   private m: Manager
   private on: { id: string; live: Live } | null = null
   private turn = 0
+  /** What was asked for last. It may still be on its way, and can be left before it came. */
+  private wanted = ''
   private around = frame(1022, 1142, 1000, 1000)
 
   private web: () => Promise<Live>
@@ -36,6 +38,7 @@ export class Stage {
 
   async place(id: string, s: Spot) {
     const turn = ++this.turn, { chrome } = this.m
+    this.wanted = id
     const live = await (id === 'web' ? this.web() : this.m.openScreen(id))
     if (turn !== this.turn) return
     if (!live.space) throw new Error('Akun ini sedang terbuka di jendela Chrome')
@@ -43,10 +46,13 @@ export class Stage {
       this.rest()
       this.on = { id, live }
       live.viewed = 1
+      const left = () => this.on?.live !== live
       await chrome.page(live.tab, 'Emulation.clearDeviceMetricsOverride')
       await this.m.emulate(live, true)
+      if (left()) return
       // Still hidden, but no longer minimised: Windows itself would only bring back its little stub.
       const { windowId, bounds } = await chrome.send('Browser.getWindowForTarget', { targetId: live.tab })
+      if (left()) return
       if (bounds.windowState !== 'normal') await chrome.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } })
     }
     let seen = ''
@@ -57,8 +63,10 @@ export class Stage {
       if (!outer && turn === this.turn) {
         // On a busy computer the helper can have missed this window when it was new.
         await chrome.nameWindow(live.tab)
+        if (turn !== this.turn) return
         outer = await show()
       }
+      if (turn !== this.turn) return
       if (!outer) throw new Error('Jendela Muse tidak bisa ditempatkan di panel')
       if (i === 0 && s.focus && turn === this.turn) await chrome.page(live.tab, 'Page.bringToFront').catch(() => {})
       await sleep(i ? 150 : 60)
@@ -88,8 +96,9 @@ export class Stage {
   }
 
   leave(id?: string) {
-    if (id && this.on?.id !== id) return
-    this.turn++
+    if (id && this.wanted !== id && this.on?.id !== id) return
+    // Something else that was asked for since still comes.
+    if (!id || this.wanted === id) { this.turn++; this.wanted = '' }
     this.rest()
     void this.m.chrome.window('hide')
   }

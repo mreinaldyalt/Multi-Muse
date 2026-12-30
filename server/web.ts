@@ -49,6 +49,7 @@ export class Web {
     this.tabs = kept?.tabs ?? []
     this.active = kept?.active ?? ''
     this.old = kept?.targets ?? []
+    setInterval(() => void this.titles().catch(() => {}), 1500).unref()
   }
   private old: string[]
   /** Left by a run that was cut off; opened again when they are wanted. */
@@ -64,6 +65,14 @@ export class Web {
     this.onChange()
   }
 
+  /** Chrome does not always tell when a page gets its title, or changes it. */
+  private async titles() {
+    if (!this.live?.viewed) return
+    const { targetInfos } = await this.chrome.send('Target.getTargets') as { targetInfos: { targetId: string; title: string }[] }
+    for (const { targetId, title } of targetInfos) { const page = this.chrome.targets.get(targetId); if (page && this.tabs.some((t) => t.target === targetId)) page.title = title }
+    this.sync()
+  }
+
   /** Follows what Chrome says about the pages: new titles, tabs a site opened, tabs closed with the keyboard. */
   sync() {
     const { live, chrome } = this
@@ -77,7 +86,7 @@ export class Web {
     for (const p of pages) {
       const tab = this.tabs.find((t) => t.target === p.targetId)
       if (tab) {
-        if (/^(https?|chrome-error):/.test(p.url) && !p.url.startsWith(this.home + '/web')) { if (p.url.startsWith('http')) tab.url = p.url; tab.title = p.title || p.url }
+        if (/^(https?|chrome-error):/.test(p.url) && !p.url.startsWith(this.home + '/web')) { if (p.url.startsWith('http')) tab.url = p.url; if (!p.title.startsWith('mm:')) tab.title = p.title || p.url }
       } else if (!this.known.has(p.targetId)) { this.known.add(p.targetId); void this.met(p.targetId, live) }
     }
     if (this.tabs.some((t) => t.target && !chrome.targets.has(t.target))) this.closing ??= setTimeout(() => { this.closing = null; this.drop() }, 1000)
@@ -126,7 +135,7 @@ export class Web {
   /** The window with the tab the user is on, made when there is none yet. */
   screen(): Promise<Live> {
     const now = this.now
-    if (!now) return Promise.reject(new Error('Belum ada halaman yang dibuka'))
+    if (!now?.url) return Promise.reject(new Error('Belum ada halaman yang dibuka'))
     if (this.live && now.target && this.chrome.targets.has(now.target)) return Promise.resolve(this.live)
     // What is being opened may be another tab than this one.
     if (this.opening) return this.opening.then(() => this.screen())
@@ -134,8 +143,8 @@ export class Web {
   }
 
   private async load(tab: Tab): Promise<Live> {
-    const { chrome, m } = this
-    if (!this.live) {
+    const { chrome, m } = this, from = this.tabs.find((t) => t.target && chrome.targets.has(t.target))
+    if (!this.live || !from) {
       await m.guard()
       chrome.prepareProfile(PROFILE, PROFILE)
       await chrome.expectWindow(true)
@@ -149,7 +158,6 @@ export class Web {
       this.live = Object.assign(m.adopt(page), { space: page.browserContextId, phase: 'awake' as const, minimized: true })
       await chrome.nameWindow(page.targetId)
     } else {
-      const from = this.tabs.find((t) => t.target && chrome.targets.has(t.target))!
       const made = new Promise<string>((done, fail) => { this.coming = done; setTimeout(() => { this.coming = null; fail(new Error('Tab baru tidak terbuka')) }, 8000) })
       made.catch(() => {})
       // Only a page can add a tab to its own window, and only after a click, which this counts as.
@@ -245,6 +253,15 @@ export class Web {
     await this.chrome.page(tab.target!, 'Page.navigate', { url })
   }
 
+  /** An empty tab, there at once; its page comes with the first address. */
+  blank() {
+    if (this.tabs.length >= MAX_TABS) throw new Error(`Paling banyak ${MAX_TABS} tab. Tutup salah satu dulu`)
+    const tab: Tab = { id: this.name(), url: '', title: 'Tab baru' }
+    this.tabs.push(tab)
+    this.active = tab.id
+    this.changed()
+  }
+
   /** Goes to an address in the tab the user is on, or in a new one. */
   async go(typed: string, fresh = false): Promise<void> {
     const url = address(typed)
@@ -255,7 +272,7 @@ export class Web {
       this.tabs.push(tab = { id: this.name(), url, title: url })
       await this.pick(tab.id)
     } else if (tab.target) void this.visit(tab, url).catch(() => {})
-    else { tab.url = tab.title = url; await this.screen() }
+    else { tab.url = tab.title = url; this.changed(); await this.screen() }
     this.changed()
   }
 
@@ -264,6 +281,7 @@ export class Web {
     if (!tab) return
     this.active = id
     this.changed()
+    if (!tab.url) return
     if (tab.by && tab.target) await this.chrome.page(tab.target, 'Emulation.clearDeviceMetricsOverride').catch(() => {})
     if (this.opening) await this.opening.catch(() => {})
     if (this.active !== id) return
@@ -299,7 +317,7 @@ export class Web {
 
   /** What an assistant gets to see of the tab the user is on: its words, and a picture for what is drawn, such as a chart. */
   async read(): Promise<{ title: string; url: string; text: string; picture: Upload | null }> {
-    if (!this.now) throw new Error('Belum ada halaman yang dibuka di Browser')
+    if (!this.now?.url) throw new Error('Belum ada halaman yang dibuka di Browser')
     await this.screen()
     const tab = this.now!, target = tab.target!
     let last = -1

@@ -12,6 +12,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const site = createServer((req, res) => {
   const who = /(?:^|; )session_token=([^;]+)/.exec(req.headers.cookie ?? '')?.[1]
   res.setHeader('content-type', 'text/html; charset=utf-8')
+  if (req.url?.startsWith('/lambat')) return void setTimeout(() => res.end('<title>Halaman lambat</title><h1>Akhirnya</h1>'), 2500)
   if (req.url === '/lain') return void res.end('<title>Halaman lain</title><h1>Tab kedua</h1>')
   res.end(!who ? '<button>Log in</button>' : `<title>Muse</title><style>body{margin:0;font:16px system-ui;background:${who === 'satu' ? '#0a5' : '#a05'}}p{height:60px}</style><main style="display:none"><h1>Halo ${who}</h1><textarea placeholder="Message"></textarea><a id=a target=_blank href="/lain">buka tab</a>${'<p>isi</p>'.repeat(200)}</main><script>requestAnimationFrame(()=>requestAnimationFrame(()=>{document.querySelector('main').style.display=''}))</script>`)
 }).listen(SITE, '127.0.0.1')
@@ -183,6 +184,29 @@ try {
 
   await js(panel(), `location.hash='browser'`)
   await until('Browser kosong, tanpa Muse', () => windows!().length === 1)
+  // Left for another menu while the site, and at first the browser itself, is still on its way: it stays away.
+  const stays = async (what: string, ms: number) => {
+    for (const end = Date.now() + ms; Date.now() < end; await sleep(150)) assert.equal(windows!().length, 1, what + ': ' + JSON.stringify(windows!()))
+    console.log('ok  ' + what)
+  }
+  void call('web/go', { to: `127.0.0.1:${SITE}/lambat` }).catch(() => {})
+  await until('Browser sedang membuka', () => js(panel(), `!!document.querySelector('.place p')`))
+  await js(panel(), `location.hash='akun'`)
+  await until('situsnya selesai dimuat di belakang', () => [...chrome.targets.values()].some((t) => t.url.endsWith('/lambat')))
+  await stays('tidak menimpa menu lain sesudah Browser ditinggal', 4000)
+  await js(panel(), `location.hash='browser'`)
+  await until('tampil begitu Browser dibuka lagi', async () => await placed() && windows!().some((w) => w.title.startsWith('Halaman lambat')))
+  // In and out of it quickly, ending elsewhere.
+  for (const hash of ['akun', 'browser', 'akun', 'browser', 'akun']) { await js(panel(), `location.hash='${hash}'`); await sleep(120) }
+  await sleep(500)
+  await stays('juga saat berpindah menu cepat-cepat', 2500)
+  // The same for an account that still has to be opened.
+  await call('account/close', { id: one })
+  await js(panel(), `location.hash='muse/${one}'`)
+  await sleep(250)
+  await js(panel(), `location.hash='akun'`)
+  await stays('begitu juga akun Muse yang masih dibuka', 6000)
+  await js(panel(), `location.hash='browser'`)
   await call('web/go', { to: `127.0.0.1:${SITE}/lain` })
   await until('situs tampil di Browser', async () => await placed() && windows!().some((w) => w.title.startsWith('Halaman lain')))
   assert.equal(windows!().length, 2, JSON.stringify(windows!()))
@@ -192,6 +216,21 @@ try {
   assert.equal(windows!().length, 2, 'tab baru tidak membuat jendela baru: ' + JSON.stringify(windows!()))
   await js(panel(), `document.querySelectorAll('.tabs [aria-label^=Tutup]')[1].click()`)
   await until('tab ditutup, yang pertama kembali', async () => await js(panel(), `document.querySelectorAll('.tabs span').length === 1`) && windows!().some((w) => w.title.startsWith('Halaman lain')))
+  // The plus adds a tab at once, empty and ready to type in, and the site before it is out of the way.
+  const strip = () => js(panel(), `JSON.stringify([...document.querySelectorAll('.tabs span')].map(s=>[s.querySelector('[role=tab]').innerText,s.className.includes('on')]))`).then(JSON.parse)
+  await js(panel(), `document.querySelector('[aria-label="Tab baru"]').click()`)
+  await until('tombol + langsung menambah tab', async () => { const t = await strip(); return t.length === 2 && t[1][0] === 'Tab baru' && t[1][1] })
+  await until('tab baru kosong dan alamatnya siap diketik', async () => windows!().length === 1 && await js(panel(), `document.activeElement.id==='alamat' && document.activeElement.value===''`))
+  await js(panel(), `(()=>{const b=document.getElementById('alamat');b.value='127.0.0.1:${SITE}/lambat?baru';b.dispatchEvent(new Event('input',{bubbles:true}));b.form.requestSubmit()})()`)
+  await until('situsnya terbuka di tab baru itu', async () => { const t = await strip(); return t.length === 2 && t[1][0] === 'Halaman lambat' && await placed() && windows!().some((w) => w.title.startsWith('Halaman lambat')) })
+  await js(panel(), `document.querySelector('.tabs [role=tab]').click()`)
+  await until('kembali ke tab pertama', () => windows!().some((w) => w.title.startsWith('Halaman lain')))
+  await js(panel(), `document.querySelector('[aria-label="Tab baru"]').click()`)
+  await until('tab kosong lagi', async () => (await strip()).length === 3 && windows!().length === 1)
+  await js(panel(), `document.querySelectorAll('.tabs [aria-label^=Tutup]')[2].click()`)
+  await until('tab kosong ditutup', async () => (await strip()).length === 2 && await placed() && windows!().length === 2)
+  await js(panel(), `document.querySelectorAll('.tabs [aria-label^=Tutup]')[1].click()`)
+  await until('tersisa tab pertama', async () => (await strip()).length === 1 && windows!().some((w) => w.title.startsWith('Halaman lain')))
   await js(panel(), `location.hash='muse/${one}'`)
   await until('kembali ke Muse dari Browser', () => fits('Halo satu'), 10)
 

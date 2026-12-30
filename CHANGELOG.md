@@ -1,5 +1,11 @@
 # Perubahan
 
+## 1.4.1
+
+- Halaman yang masih dimuat tidak lagi muncul menimpa menu lain setelah Browser atau akun Muse ditinggalkan.
+- Browser: tombol + langsung menambah tab kosong, dan alamatnya bisa langsung diketik.
+- Browser: judul di tab selalu mengikuti judul halamannya.
+
 ## 1.4.0
 
 - Sinkronisasi: akun yang dibaca asisten tidak lagi dibatasi 5. Semua akun boleh dipilih.
