@@ -8,7 +8,7 @@ import { HANDED, sleep, type Chrome, type Target } from './chrome.ts'
 import { DOWNLOADS } from './downloads.ts'
 import { dropStale, fromChrome, inSite, toChrome, type ChromeCookie } from './cookies.ts'
 import { parseProxy, proxyLabel, Relays } from './proxy.ts'
-import { LOOK_MS, lookersAllowed, nextToLook, RESTS, SETTLE_MS, slots, STAY_MS, teamKey } from './rules.ts'
+import { LOOK_MS, lookersAllowed, nextToLook, RESTS, SETTLE_MS, slots, STAY_MS, teamKey, TURN_MS } from './rules.ts'
 import type { Store } from './store.ts'
 import type { Account, AccountView, Cookie, ExtensionState, Phase } from './types.ts'
 
@@ -16,13 +16,15 @@ export const EXTENSION = 'jnakhhjmpmoohbjgfccbccfoifnmbdjd'
 const EXTENSION_PAGE = `https://chromewebstore.google.com/detail/muse-from-meta/${EXTENSION}`
 const MARKER = 'mm_account'
 const TICK_MS = 3000
+/** Chrome answers only once the site does, and on a slow line that takes a while. */
+const SLOW = 45_000
 const COLORS = ['#2f6fde', '#c2410c', '#0f8a6a', '#a21caf', '#b7791f', '#475569', '#be123c', '#4d7c0f', '#0e7490']
 
 const script = (name: string) => readFileSync(new URL(`./page/${name}.js`, import.meta.url), 'utf8').replace(/^(\s*\/\/[^\n]*\n)+/, '').trim()
 export const SCRIPTS = { approve: script('approve'), broadcast: script('broadcast'), chat: script('chat'), usage: script('usage_nav'), probe: script('probe'), still: script('still'), popup: script('popup'), video: script('video'), film: script('film'), quiet: script('quiet'), look: script('look'), link: script('link'), file: script('file') }
 const fingerprint = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 16)
 
-export type Probe = { state: 'composer' | 'login' | 'blocked' | 'unknown'; draft: boolean; busy: boolean; url: string; lost?: 'text' | 'files' }
+export type Probe = { state: 'composer' | 'login' | 'blocked' | 'unknown'; draft: boolean; busy: boolean; /** Things left running in the background. */ tasks?: number; url: string; lost?: 'text' | 'files' }
 
 /** An account whose window is open right now. */
 export type Live = {
@@ -498,7 +500,7 @@ export class Manager {
     live.phase = 'awake'
     live.awakeAt = Date.now()
     const url = account.lastUrl && this.isMuse(account.lastUrl) ? account.lastUrl : this.muse
-    await this.chrome.page(live.tab, 'Page.navigate', { url })
+    await this.chrome.page(live.tab, 'Page.navigate', { url }, SLOW)
   }
 
   /** Swaps the page for a tiny one of our own; the window stays where it is. */
@@ -723,7 +725,8 @@ export class Manager {
     await chrome.page(tab, 'Page.enable')
     await chrome.shared.serve(chrome, tab).catch(() => {})
     await chrome.page(tab, 'Page.addScriptToEvaluateOnNewDocument', { source: `${SCRIPTS.quiet}()` })
-    await chrome.page(tab, 'Page.navigate', { url: this.muse })
+    // The window is there: on a slow line the page comes later, and what went wrong is on the page itself.
+    void chrome.page(tab, 'Page.navigate', { url: this.muse }, SLOW).catch(() => {})
     await chrome.send('Browser.setWindowBounds', { windowId: (await chrome.send('Browser.getWindowForTarget', { targetId: tab })).windowId, bounds: { left, top, width, height } }).catch(() => {})
     await chrome.closePage(empty)
     this.minis.set(account.id, live)
@@ -974,6 +977,13 @@ export class Manager {
     if (tab && this.guardIdle > 10) void this.chrome.send('Target.closeTarget', { targetId: tab }).catch(() => {})
   }
 
+  /** Its turn comes next, however short ago the last one was. */
+  lookSoon(id: string) { const its = this.looks.get(id); if (its && !its.failed) its.at = 0 }
+  /** Whether others that someone waits for are due, so that one at work does not keep a place for minutes. */
+  private pressed(id: string) {
+    return !!this.reader && this.watched().some((a) => a.id !== id && !this.ghosts.has(a.id) && !this.looks.get(a.id)?.failed && Date.now() - (this.looks.get(a.id)?.at ?? 0) > 15_000 && this.reader!.hurry(a.id))
+  }
+
   private watched() { return this.store.accounts.filter((a) => ((a.autoApprove && this.watching) || this.reader?.wants(a.id)) && a.login !== 'out' && a.login !== 'blocked' && !this.live.has(a.id) && !this.minis.has(a.id)) }
 
   watchInfo() {
@@ -1043,7 +1053,7 @@ export class Manager {
           if (changed) this.onChange()
           if (read && probe.state === 'composer') more = await read()
         }
-        if (now - from > STAY_MS) break
+        if (now - from > ((live.busy || live.waiting) && this.pressed(id) ? TURN_MS : STAY_MS)) break
         if (!live.busy && !live.waiting && !more && (chatAt ? now - chatAt > SETTLE_MS : now - from > LOOK_MS)) break
       }
       return hot

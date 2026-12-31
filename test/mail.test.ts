@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { VERSION } from '../server/cloud.ts'
-import { shortName } from '../server/assistant.ts'
+import { orderList, shortName } from '../server/assistant.ts'
 import { Downloads, folderIn, keep } from '../server/downloads.ts'
 import { codeOf, Fault } from '../server/fault.ts'
 import { Files } from '../server/files.ts'
@@ -139,4 +139,27 @@ test('a received file is whole, stands beside the user\'s own, and is read in pa
   assert.equal(f.list.filter((x) => x.from).length, 40)
   assert.equal(f.list.filter((x) => !x.from).length, 1, 'the user\'s own stays')
   rmSync(dir, { recursive: true, force: true })
+})
+
+test('a message keeps all its lines, and only what is an order is taken for one', () => {
+  const list = (t: string) => orderList(t, (w) => ['a', 'b', 'a, b'].includes(w.toLowerCase())).map((o) => [o.verb, o.who, o.text])
+  assert.deepEqual(list('chat A | satu\nchat B | dua\nstatus A'), [['chat', 'A', 'satu'], ['chat', 'B', 'dua'], ['status', 'A', '']])
+  assert.deepEqual(list('chat A | Tugas:\n1. **satu**\n\nhapus B\n- dua'), [['chat', 'A', 'Tugas:\n1. **satu**\n\nhapus B\n- dua']])
+  assert.deepEqual(list('chat A | Tugas:\nhapus file lama\nterima kasih'), [['chat', 'A', 'Tugas:\nhapus file lama\nterima kasih']])
+  assert.deepEqual(list('chat A | Tugas:\n- satu\nchat B | dua\n\nMM> daftar'), [['chat', 'A', 'Tugas:\n- satu'], ['chat', 'B', 'dua'], ['daftar', '', '']])
+  assert.deepEqual(list('chat A |\nisi di bawah'), [['chat', 'A', 'isi di bawah']])
+  assert.equal(list('chat A | Judul:\\n1. satu\\n\\n- dua')[0][2], 'Judul:\n1. satu\n\n- dua')
+  assert.equal(list('chat A | buka C:\\new\\nama')[0][2], 'buka C:\\new\\nama')
+  assert.deepEqual(list('buka contoh.com\nklik 3\nketik 4 | halo'), [['browser', 'contoh.com', ''], ['klik', '3', ''], ['ketik', '4', 'halo']])
+  assert.equal(list('1. apa ini')[0][0], 'unknown')
+})
+
+test('when nobody could look, silence is not told as the account being stuck', () => {
+  const m = new Mail(shelf()), t = Date.now(), l = m.add(want(), 'sending', t)
+  m.set(l.id, 'sent', '', t)
+  m.tick(t + 4 * 60_000); assert.match(m.get(l.id)!.doing!, /^Belum dilihat lagi sejak .*bisa saja sudah selesai/)
+  m.looked('x', t + 5 * 60_000); m.alive(l.id, 'menulis', t + 5 * 60_000); assert.equal(m.get(l.id)?.doing, 'menulis')
+  m.tick(t + 5 * 60_000 + STILL_MS + 1); assert.equal(m.get(l.id)?.state, 'stalled'); assert.match(m.get(l.id)!.why!, /belum tentu belum selesai/)
+  const k = m.add(want({ account: 'y' }), 'sending', t); m.set(k.id, 'sent', '', t); m.looked('y', t + STILL_MS)
+  m.tick(t + STILL_MS + 1); assert.match(m.get(k.id)!.why!, /Tidak ada tanda bekerja/)
 })

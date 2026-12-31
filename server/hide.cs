@@ -38,6 +38,7 @@ static class Hide {
   [DllImport("user32")] static extern bool UnregisterHotKey(IntPtr window, int id);
   [DllImport("user32")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32")] static extern bool SetForegroundWindow(IntPtr window);
+  [DllImport("user32")] static extern IntPtr GetWindow(IntPtr window, uint which);
   [DllImport("user32")] static extern bool IsHungAppWindow(IntPtr window);
   [DllImport("user32")] static extern short GetAsyncKeyState(int key);
   [DllImport("user32")] static extern bool AttachThreadInput(uint from, uint to, bool on);
@@ -95,13 +96,23 @@ static class Hide {
 
   static void Say(string text) { try { Console.Out.WriteLine(text); Console.Out.Flush(); } catch { } }
 
+  /** Where the shown one goes among the others: right above the panel, so that whatever the user has over it stays over it. */
+  static IntPtr Under(IntPtr window) {
+    var front = GetForegroundWindow();
+    if (front == panel || front == window) return IntPtr.Zero;
+    var above = GetWindow(panel, 3);
+    while (above != IntPtr.Zero && (above == window || above == leaving || !IsWindowVisible(above))) above = GetWindow(above, 3);
+    // Right behind one that is always on top, it would become such a one too.
+    return above == IntPtr.Zero || (GetLong(above, -20).ToInt64() & 8) != 0 ? IntPtr.Zero : above;
+  }
+
   static void Lay(bool raise = false) {
     Rect p;
     if (shown == IntPtr.Zero || !GetWindowRect(panel, out p) || IsIconic(panel)) return;
     // Measured here: a page is sometimes told an old size of its own window. The border is as wide on three sides.
     int side = Math.Max(0, (p.r - p.l - place[4]) / 2), left = p.l + side, top = p.b - side - place[5];
     if (IsZoomed(shown)) ShowWindow(shown, 4); // by Win+Up while typing in it
-    SetWindowPos(shown, IntPtr.Zero, left + place[0] - place[6], top + place[1] - place[7], place[2] + 2 * place[6], place[3] + place[7] + place[6], raise ? 0x10u : 0x14u);
+    SetWindowPos(shown, raise ? Under(shown) : IntPtr.Zero, left + place[0] - place[6], top + place[1] - place[7], place[2] + 2 * place[6], place[3] + place[7] + place[6], raise ? 0x10u : 0x14u);
   }
 
   /** Where the panel shows through, five numbers each: left, top, width, height and corner in its page. Clicks go there too. */
@@ -160,9 +171,9 @@ static class Hide {
       shown = window;
       Cut(Math.Min(openW, place[2]), Math.Min(openH, place[3]));
       Lay(true);
-      Float(GetForegroundWindow());
       Cut(openW, openH); // a new size makes Chrome take the cut away
-      ShowWindow(window, 4);
+      if (IsIconic(window)) ShowWindow(window, 4);
+      else SetWindowPos(window, Under(window), 0, 0, 0, 0, 0x53);
       Rect now;
       GetWindowRect(window, out now);
       Say("shown " + w[1] + " " + (now.r - now.l) + " " + (now.b - now.t));
@@ -178,16 +189,15 @@ static class Hide {
 
   static readonly HashSet<IntPtr> floats = new HashSet<IntPtr>();
   /**
-   * The chats of assistants come above Muse when the user goes to it. They are never left on top of everything: that is only
-   * the way to lift a window without giving it the typing, and it is taken back at once, so that no other program can end up under them.
+   * The chat of an assistant comes up once, when the user opens it. From then on it is a window like any other and lies where
+   * the user leaves it: lifted again each time the panel came to the front, it flickered and turned up by itself. On top of
+   * everything is only the way to lift a window without giving it the typing, and is taken back at once.
    */
-  static void Float(IntPtr front) {
-    if (front == IntPtr.Zero || (front != panel && front != shown)) return;
-    foreach (var f in floats) {
-      if (IsIconic(f) || IsHungAppWindow(f)) continue;
-      SetWindowPos(f, new IntPtr(-1), 0, 0, 0, 0, 0x4013);
-      SetWindowPos(f, new IntPtr(-2), 0, 0, 0, 0, 0x4013);
-    }
+  static void Float(IntPtr window) {
+    var front = GetForegroundWindow();
+    if (IsIconic(window) || (front != panel && front != shown)) return;
+    SetWindowPos(window, new IntPtr(-1), 0, 0, 0, 0, 0x4013);
+    SetWindowPos(window, new IntPtr(-2), 0, 0, 0, 0, 0x4013);
   }
 
   /** Alt+1 to Alt+9 change accounts, also while the typing goes to Muse; only as long as one of the two is in front. */
@@ -263,9 +273,8 @@ static class Hide {
       GetWindowText(window, text, 256);
       string title = text.ToString();
       if (Starts(title, "mf:")) {
-        // Above the panel while that is in use, and can still be moved and minimised.
         floats.Add(window);
-        Float(GetForegroundWindow());
+        Float(window);
         Say("floated " + title.Substring(3).Split(' ')[0]);
         return;
       }
@@ -313,7 +322,7 @@ static class Hide {
         if (window == shown) shown = IntPtr.Zero;
         if (window == leaving) leaving = IntPtr.Zero;
         foreach (var n in new List<string>(named.Keys)) if (named[n] == window) named.Remove(n);
-      } else if (what == 3) { Front(window); Keys(window); Float(window); }
+      } else if (what == 3) { Front(window); Keys(window); }
       else Look(window);
     };
     SetWinEventHook(0x8000, 0x8002, IntPtr.Zero, seen, chrome, 0, 0);

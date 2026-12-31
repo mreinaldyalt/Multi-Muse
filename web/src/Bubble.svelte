@@ -1,12 +1,10 @@
 <script lang="ts">
   import { ask, reveal, type Snapshot } from './panel.svelte.ts'
 
-  /** Opens the chat of an assistant from anywhere; can be dragged out of the way. */
+  /** Opens the chat of an assistant from anywhere, or brings back one that lies behind; can be dragged out of the way. */
   let { data }: { data: Snapshot } = $props()
   const SIZE = 52, EDGE = 12
   const rows = $derived(data.assistants.flatMap((s) => { const a = data.accounts.find((x) => x.id === s.account); return a ? [{ id: a.id, name: a.name, color: a.color, job: s.job, open: s.open }] : [] }))
-  // Chats that are open have their own window; the button is back once one is closed.
-  const closed = $derived(rows.filter((r) => !r.open))
   let at = $state<{ right: number; bottom: number }>(JSON.parse(localStorage.getItem('gelembung') ?? '{"right":24,"bottom":120}'))
   let wide = $state(innerWidth), high = $state(innerHeight), menu = $state(false), opening = $state('')
   const right = $derived(Math.max(EDGE, Math.min(at.right, wide - SIZE - EDGE))), bottom = $derived(Math.max(EDGE, Math.min(at.bottom, high - SIZE - EDGE)))
@@ -41,12 +39,12 @@
     await ask('assistant/open', { id })
     opening = ''
   }
-  $effect(() => { void [right, bottom, menu, closed.length, rows.length]; reveal() })
+  $effect(() => { void [right, bottom, menu, rows.length]; reveal() })
 </script>
 
 <svelte:window bind:innerWidth={wide} bind:innerHeight={high} onkeydown={(e) => { if (e.key === 'Escape') menu = false }} onpointerdown={(e) => { if (menu && !(e.target as Element).closest('.chat')) menu = false }} onblur={() => (menu = false)} />
 
-{#if closed.length}
+{#if rows.length}
   <div class="chat">
     {#if menu}
       <ul data-over="10" style:right="{right}px" style={bottom > high / 2 ? `top:${high - bottom + 8}px` : `bottom:${bottom + SIZE + 8}px`}>

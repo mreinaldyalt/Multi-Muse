@@ -50,11 +50,21 @@ try {
   const never = async (when: string) => { const w = (await list()).find((x) => x.h === chat.h)!; assert.ok(!w.top, 'nyangkut paling depan ' + when); assert.ok(!w.tool, 'tidak ada di Alt+Tab ' + when); assert.ok(w.answers, 'tidak menjawab ' + when) }
   // Back and forth the way Alt+Tab does it.
   for (let i = 0; i < 6; i++) {
-    await go(panel.h); assert.ok(await above(chat.h, panel.h), 'chat di atas panel'); await never('saat panel dipakai')
+    await go(panel.h); assert.ok(await above(panel.h, chat.h), 'panel di atas chat'); await never('saat panel dipakai')
     await go(lain); assert.ok(await above(lain, chat.h), 'program lain di atas chat'); await never('saat program lain dipakai')
     if (i % 2) { await go(chat.h); await never('saat chat dipakai'); await go(lain); assert.ok(await above(lain, chat.h), 'program lain di atas chat sesudah chat dipakai') }
   }
   console.log('ok  pindah program bolak-balik: chat tidak pernah tertinggal di depan')
+  // Changing menus and accounts makes, shows and hides windows; the chat behind the panel stays there, and one in front stays in front.
+  const { id: lainnya } = await call('account/add', { name: 'Kedua' }) as { id: string }
+  writeFileSync(join(data, 'import', lainnya + '.json'), JSON.stringify([{ domain: '127.0.0.1', name: 'session_token', value: 'Kedua', path: '/', secure: false, httpOnly: true, hostOnly: true }]))
+  const page = [...chrome.targets.values()].find((t) => t.url.startsWith(HOME + '/?app'))!.targetId
+  const menus = async (check: (after: string) => Promise<void>) => { for (const to of ['muse/' + lainnya, 'aktivitas', 'muse/' + lainnya, 'sinkronisasi', 'akun', 'muse/' + lainnya]) { await chrome.page(page, 'Runtime.evaluate', { expression: `location.hash=${JSON.stringify(to)}` }); for (let i = 0; i < 8; i++) { await sleep(300); await check(to) } } }
+  await go(panel.h); await menus(async (to) => assert.ok(await above(panel.h, chat.h), 'chat muncul sendiri saat ke menu ' + to))
+  await go(chat.h); await menus(async (to) => assert.ok(await above(chat.h, panel.h), 'chat tertutup saat ke menu ' + to))
+  await go(panel.h); order('min ' + chat.h); await sleep(500); await menus(async (to) => assert.ok((await list()).find((w) => w.h === chat.h)!.min, 'chat yang disembunyikan muncul saat ke menu ' + to))
+  order('restore ' + chat.h); await sleep(500)
+  console.log('ok  pindah menu: chat tetap di tempat yang ditinggalkan pengguna')
   // The list Alt+Tab shows, and some programs, are on top of everything themselves.
   await go(panel.h); order('top ya'); await go(lain); await never('di belakang jendela yang selalu di atas'); order('top tidak'); await sleep(300)
   order('min ' + chat.h); await until('bisa disembunyikan', async () => (await list()).find((w) => w.h === chat.h)!.min)

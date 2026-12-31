@@ -8,7 +8,7 @@ export type Outcome = { state: SendState; reason?: string }
 export type Upload = { name: string; type: string; data: string }
 /** `files`: the names of those that came with it, which are at the end of the text too. */
 export type Message = { role: 'user' | 'muse'; text: string; files?: string[] }
-type Reading = { frozen: boolean; url: string; title: string; matches: number; reply: string; messages: Message[] }
+type Reading = { /** How long ago the page was loaded, in milliseconds. */ age: number; frozen: boolean; url: string; title: string; matches: number; reply: string; messages: Message[] }
 
 const REASONS: Record<string, string> = {
   notready: 'Tombol kirim belum aktif', nocomposer: 'Kotak pesan hilang sebelum kirim', stillready: 'Pesan belum terkirim',

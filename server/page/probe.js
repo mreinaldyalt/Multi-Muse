@@ -6,7 +6,7 @@
     var s = getComputedStyle(el);
     return s.display !== 'none' && s.visibility !== 'hidden';
   }
-  var out = { state: 'unknown', draft: false, busy: false, url: location.href, ready: document.readyState };
+  var out = { state: 'unknown', draft: false, busy: false, tasks: 0, url: location.href, ready: document.readyState };
   var path = location.pathname.toLowerCase();
   var boxes = document.querySelectorAll('textarea, [contenteditable="true"]');
   var box = null;
@@ -17,6 +17,8 @@
   for (var j = 0; j < buttons.length; j++) {
     var text = (buttons[j].textContent || '').trim().toLowerCase();
     if (/^(masuk|login|log in|sign in|continue with (facebook|google|meta|email|instagram).*|lanjutkan dengan .*)$/.test(text) && shown(buttons[j], 20, 10)) asks = true;
+    // What runs in the background has a stop of its own in the list at the side, which stays long after the answer is there.
+    if (/status_activity/.test(buttons[j].getAttribute('data-pel-click') || '') || /^(stop|hentikan) (task|tugas)$/i.test(buttons[j].getAttribute('aria-label') || '')) { if (shown(buttons[j], 5, 5)) out.tasks++; continue; }
     var label = ((buttons[j].getAttribute('aria-label') || '') + ' ' + (buttons[j].getAttribute('data-testid') || '')).toLowerCase();
     if (/\b(stop|berhenti|hentikan)\b/.test(label) && shown(buttons[j], 10, 10)) out.busy = true;
   }

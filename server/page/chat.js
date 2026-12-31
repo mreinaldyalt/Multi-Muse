@@ -76,5 +76,5 @@
   // A window that is minimised may stop being drawn, and what Muse gets then does not show. Asked for at one look, seen at the next.
   var draw = window.__museDraw || (window.__museDraw = { since: 0 }), frozen = draw.since > 0 && Date.now() - draw.since > 1000;
   if (!draw.since) { draw.since = Date.now(); requestAnimationFrame(function () { draw.since = 0; }); }
-  return JSON.stringify({ frozen: frozen, bottom: bottom, url: location.href, title: document.title, matches: matches, reply: reply.slice(0, 60000), messages: want ? [] : items.slice(-60) });
+  return JSON.stringify({ age: Math.round(performance.now()), frozen: frozen, bottom: bottom, url: location.href, title: document.title, matches: matches, reply: reply.slice(0, 60000), messages: want ? [] : items.slice(-60) });
 })

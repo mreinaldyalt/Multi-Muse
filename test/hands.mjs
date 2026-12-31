@@ -1,5 +1,5 @@
 // An assistant uses the browser through its connector: `node test/hands.mjs FOLDER 1`, where Wrangler is installed in FOLDER.
-// Part 1 is the browser and the orders, part 2 the messages between accounts and their files.
+// Part 1 is the browser and the orders, part 2 the messages between accounts and their files, part 3 many accounts at once.
 // The inbox runs in Cloudflare's own local runtime, and nothing of the steps may show in the assistant's chat.
 import assert from 'node:assert/strict'
 import { execSync, spawn } from 'node:child_process'
@@ -25,13 +25,17 @@ const site = createServer((req, res) => {
   res.end(`<title>Muse</title><button onclick="this.textContent='Setelan terbuka'">Setelan</button><main><div id=log></div><form><textarea placeholder="Message"></textarea><button type=submit aria-label=Send>Send</button></form></main><script>
 const add=(r,t)=>{const d=document.createElement('div');d.dataset.messageAuthorRole=r;d.style.padding='8px';d.innerText=t;log.append(d)}
 const long=${long},FILE='# Laporan\\n'+long(1200)
-const box=(h,p)=>{const d=document.createElement('div');d.innerHTML=h;p.append(d);return d}
+const ME=${JSON.stringify(who)},box=(h,p)=>{const d=document.createElement('div');d.innerHTML=h;p.append(d);return d}
 const card=()=>{const c=box('<div data-testid="hatch-chat-file-card-776f" style="width:300px;height:60px"><span title="hasil.md">hasil.md</span><button style="width:200px;height:30px">uji kiriman berkas</button></div>',log).firstChild
 c.querySelector('button').onclick=e=>{if(!e.isTrusted){box('<div data-testid=hatch-file-editor contenteditable=true style="position:fixed;inset:0;background:#fff">isi berkas</div>',document.body);document.forms[0].style.display='none'}}
 c.onclick=e=>{if(!e.isTrusted)return;const v=box('<div role=dialog style="position:fixed;inset:0;background:#fff"><button data-testid=hatch-file-editor-more-actions>...</button></div>',document.body).firstChild
 v.firstChild.onclick=()=>{const m=box('<button data-testid=hatch-file-editor-delete>Delete</button><button data-testid=hatch-file-editor-download>Download</button>',v);m.children[0].onclick=()=>document.title='TERHAPUS';m.children[1].onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([FILE]));a.download='hasil.md';a.click()}}}}
-const reply=t=>{if(t.includes('panjang'))add('assistant',long(1000));else if(t.includes('lampirkan')){add('assistant','Ini berkasnya');card()}else add('assistant','Siap')}
-const later=(t,at)=>{const ms=at+(t.includes('lambat')?15000:300)-Date.now();ms>0?setTimeout(()=>reply(t),ms):reply(t)}
+const side=box('',document.body),main=box('',document.body),stop=(at,html)=>{at.innerHTML=html}
+const reply=t=>{if(t.includes('bagianmu')){add('assistant','SELESAI '+ME);if(/[13579]$/.test(ME)){stop(side,'<button aria-label="Stop task" data-pel-click=status_activity_stop_click style="width:20px;height:20px"></button>');setTimeout(()=>stop(main,'<button aria-label=Stop data-testid=hatch-composer-stop-button style="width:30px;height:30px"></button>'),1500)}return}
+if(t.includes('latar')){add('assistant','SELESAI latar');stop(side,'<button aria-label="Stop task" data-pel-click=status_activity_stop_click style="width:20px;height:20px"></button>');setTimeout(()=>stop(main,'<button aria-label=Stop data-testid=hatch-composer-stop-button style="width:30px;height:30px"></button>'),1500)
+setTimeout(()=>{add('assistant','hasil lanjutan');stop(side,'');stop(main,'')},45000);return}
+if(t.includes('panjang'))add('assistant',long(1000));else if(t.includes('lampirkan')){add('assistant','Ini berkasnya');card()}else add('assistant','Siap')}
+const later=(t,at)=>{const ms=at+(t.includes('lambat')||t.includes('bagianmu')?15000:300)-Date.now();ms>0?setTimeout(()=>reply(t),ms):reply(t)}
 add('user','Lama');add('assistant','Jawaban lama')
 // As Muse does it: the first box is only a picture of one, and what is in it goes when the real one comes.
 if(${JSON.stringify(who)}!=='Bos'){const b=document.querySelector('textarea');b.dataset.hatchComposerPrehydrationInput='true';b.dataset.palsu='1';setTimeout(()=>{const n=b.cloneNode();n.value='';delete n.dataset.palsu;n.__reactProps$x={};b.replaceWith(n);document.querySelector('form button').remove();n.onkeydown=e=>{if(e.key==='Enter')document.forms[0].requestSubmit()}},3000)}
@@ -58,7 +62,7 @@ try {
   await until('program menyala', () => fetch(HOME + '/api/ping').then(() => true))
   await call('settings', { quotaEvery: 0 })
   const ids = []
-  for (const name of ['Bos', 'Satu', 'Dua']) { const { id } = await call('account/add', { name }); writeFileSync(join(data, 'import', id + '.json'), JSON.stringify([{ domain: '127.0.0.1', name: 'session_token', value: name, path: '/', secure: false, httpOnly: true, hostOnly: true }])); ids.push(id) }
+  for (const name of ['Bos', 'Satu', 'Dua', ...(PART === '3' ? Array.from({ length: 10 }, (_, i) => 'Agen' + (i + 1)) : [])]) { const { id } = await call('account/add', { name }); writeFileSync(join(data, 'import', id + '.json'), JSON.stringify([{ domain: '127.0.0.1', name: 'session_token', value: name, path: '/', secure: false, httpOnly: true, hostOnly: true }])); ids.push(id) }
   await call('assistant/save', { id: ids[0] })
   await call('file/add', { name: 'catatan.txt', type: '', data: Buffer.from('isi').toString('base64') })
   await call('quit'); await new Promise((r) => program.once('exit', r))
@@ -130,6 +134,25 @@ try {
   assert.equal(sent.filter((s) => s.text.includes('Jangan minta konfirmasi')).length, 1)
   assert.deepEqual(quiet, ['Bos: sekarang buka setelan di akun Satu', 'Satu: setelannya sudah dibuka', 'Bos: tanya kabar Dua', 'Bos: lanjut', 'Dua: kabar?', 'Bos: sebutkan akun saya'], 'tidak ada satu perintah pun di chat')
   console.log('ok  chatnya bersih')
+  } else if (PART === '3') {
+  // Ten at once, none of them open, half of them with something left running: every answer arrives, and the status says so.
+  await call('settings', { free: true })
+  const tool = async (name, args) => (await rpc('tools/call', { name, arguments: args })).result.content[0].text
+  const from = Date.now(), got = new Map(), secs = () => ((Date.now() - from) / 1000).toFixed(0) + 's'
+  let said = await tool('akun', { perintah: 'broadcast Agen1-Agen10 | kerjakan bagianmu\n- satu\n- dua', ruang: 'ramai' })
+  while (/^Masih dikerjakan/.test(said)) said = await tool('akun', { perintah: '', ruang: 'ramai' })
+  const refs = Object.assign({}, ...said.split('\n').map((l) => JSON.parse(l).message_id))
+  assert.equal(Object.keys(refs).length, 10, said); console.log('ok  terkirim ke sepuluh akun', secs())
+  while (got.size < 10 && Date.now() - from < 240_000) {
+    const t = await tool('balasan_baru', { ruang: 'ramai' })
+    if (t.startsWith('[')) for (const r of JSON.parse(t)) if (!got.has(r.akun)) { got.set(r.akun, r); console.log(`    ${r.akun} ${secs()} ${r.isi.slice(0, 16)}`) }
+    await sleep(700)
+  }
+  assert.equal(got.size, 10, 'yang masuk hanya ' + [...got.keys()])
+  for (const [name, r] of got) { assert.equal(r.id_pesan, refs[name]); assert.ok(r.isi.startsWith('SELESAI ' + name)) }
+  const list = JSON.parse(await tool('status_pesan', { ruang: 'ramai' }))
+  assert.ok(list.every((l) => l.status === 'replied'), JSON.stringify(list))
+  console.log('ok  sepuluh balasan masuk dan semua statusnya sudah dibalas', secs())
   } else {
   await call('settings', { free: true })
   // Messages by name: whole answers, no doubles, rooms that wait for each other, and files that come back.
@@ -171,6 +194,20 @@ try {
   assert.match(await tool('akun', { perintah: 'ambil Dua | tidakada.md' }), /\[FILE_NOT_FOUND\][^]*hasil\.md/)
   assert.match(await tool('akun', { perintah: 'berkas' }).then(async (t) => (/hasil/.test(t) ? t : (await uses('berkas')).text)), /hasil\.md/)
   console.log('ok  berkas dari akun lain kembali dengan hash yang sama, dan ada di daftar')
+  // Something left running keeps the stop buttons lit: the answer comes all the same, and what follows later comes too.
+  const from = Date.now(), [n] = await order('chat Dua | jalankan di latar', { ruang: 'riset' }), [early] = await wait({ id_pesan: n.message_id.Dua, ruang: 'riset' })
+  assert.match(early.isi, /^SELESAI latar\n\n\(Catatan Multi Muse/); assert.ok(Date.now() - from < 42_000, 'tidak menunggu tugas latarnya selesai')
+  console.log(`ok  balasan masuk walau tugas latar masih menyala (${((Date.now() - from) / 1000).toFixed(1)}s)`)
+  const [rest] = await wait({ id_pesan: n.message_id.Dua, ruang: 'riset', setelah: early.id })
+  assert.deepEqual([rest.isi, rest.jenis, rest.id_pesan], ['hasil lanjutan', 'reply', n.message_id.Dua])
+  const all = JSON.parse(await tool('cari_pesan', { akun: 'Dua', jumlah: 20 })), twice2 = all.map((x) => x.cuplikan + x.id_pesan)
+  assert.equal(new Set(twice2).size, twice2.length, 'balasan lama terkirim lagi: ' + JSON.stringify(all))
+  console.log('ok  lanjutannya menyusul untuk pesan yang sama, dan tidak ada balasan lama yang terulang')
+  const LINES = 'baris satu\n\n1. **dua**\nhapus Satu\nterima kasih\n- tiga'
+  const [q] = await order(`chat Dua | ${LINES}`, { ruang: 'riset' })
+  assert.equal(sent.at(-1).text, LINES); await wait({ id_pesan: q.message_id.Dua, ruang: 'riset' })
+  assert.ok((await state()).accounts.some((a) => a.name === 'Satu'))
+  console.log('ok  pesan berbaris banyak sampai utuh, dan isinya tidak dijalankan')
   // The program goes and comes back in between: what came meanwhile is still there.
   const [g] = await order('chat Dua | sebelum mati', { ruang: 'riset' })
   await wait({ id_pesan: g.message_id.Dua, ruang: 'riset' })

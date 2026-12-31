@@ -183,9 +183,9 @@ try {
   assert.ok(!(await js(panel(), `!!document.querySelector('ul[data-over]')`)), 'menggeser bukan mengklik')
   console.log('ok  tombol chat bisa digeser di atas Muse')
   await js(panel(), `document.querySelector('.ball').click()`)
-  await until('chat asisten terbuka dan tombolnya hilang', () => js(panel(), `!document.querySelector('.ball')`))
+  await until('chat asisten terbuka', async () => { for (const t of chrome.targets.values()) if (t.url.startsWith(`http://127.0.0.1:${SITE}/`) && (await js(t.targetId, 'outerWidth')) < 500 && (await js(t.targetId, 'document.querySelector("h1")?.innerText')) === 'Halo dua') return true })
+  assert.ok(await js(panel(), `!!document.querySelector('.ball')`), 'tombolnya tetap ada untuk memunculkan chat yang tertutup panel')
   for (const t of [...chrome.targets.values()]) if (t.url.startsWith(`http://127.0.0.1:${SITE}/`) && (await js(t.targetId, 'outerWidth')) < 500 && (await js(t.targetId, 'document.title')) !== '') if ((await js(t.targetId, 'document.querySelector("h1")?.innerText')) === 'Halo dua') await chrome.send('Target.closeTarget', { targetId: t.targetId })
-  await until('tombolnya kembali setelah chat ditutup', () => js(panel(), `!!document.querySelector('.ball')`))
 
   await js(panel(), `location.hash='browser'`)
   await until('Browser kosong, tanpa Muse', () => windows!().length === 1)

@@ -37,6 +37,8 @@ export const lookersAllowed = (room: number, others: number, quiet: boolean, cho
 export const SETTLE_MS = 10_000
 /** A Muse at work may ask again soon, so it is stayed with, but not for ever: others wait too. */
 export const STAY_MS = 180_000
+/** The same while others are due whose answers are waited for. */
+export const TURN_MS = 25_000
 
 /** `ahead`: how much longer it counts as having waited, next to others whose rest is over too. */
 export type Resting = { id: string; restedAt: number; ahead?: number }

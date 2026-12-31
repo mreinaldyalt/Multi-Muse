@@ -20,6 +20,7 @@ const VERBS = ['chat', 'broadcast', 'kelompok', 'daftar', 'bantuan', 'lihat', 'b
 type Verb = (typeof VERBS)[number]
 /** `unknown` holds a word that is no order, so that it can be said instead of leaving Muse waiting. */
 export type Command = { verb: Verb | 'unknown'; who: string; text: string }
+const TO_ACCOUNT = new Set<string>(['kelompok', 'lihat', 'buka', 'tutup', 'status', 'kuota', 'approve', 'nama', 'label', 'sematkan', 'proxy', 'lanjutkan', 'hapus', 'layar', 'ambil'])
 /** Words Muse may well use for the same thing. */
 const ALIASES: Record<string, Verb> = { upload: 'unggah', lampirkan: 'unggah', file: 'berkas', files: 'berkas', help: 'bantuan', list: 'daftar', akun: 'daftar', kirim: 'chat', siar: 'broadcast', siarkan: 'broadcast', baca: 'lihat', grup: 'kelompok', click: 'klik', type: 'ketik', isi: 'ketik', scroll: 'gulir', back: 'kembali', enter: 'tekan', screenshot: 'gambar' }
 /** What is done on a page, one after the other, with one look at the end. */
@@ -38,6 +39,35 @@ export function commands(answer: string): Command[] {
     // Addresses may well have an @ in them.
     return [{ verb, who: who.trim().replace(verb === 'browser' || verb === 'tab' ? /[.`"]+$/ : /@|[.`"]+$/g, ''), text: text.join('|').trim() }]
   })
+}
+
+/**
+ * The orders in one call of the connector, one on each line. A message may have lines of its own: whatever comes after its
+ * first and is no order belongs to it, and from then on only another message or a line with MM> ends it. Dropped, half of what
+ * was to be said would be missing without a word; taken for orders, a message could set off things nobody asked for.
+ */
+export function orderList(said: string, known: (who: string) => boolean): Command[] {
+  const out: Command[] = [], sends = (c?: Command) => c?.verb === 'chat' || c?.verb === 'broadcast'
+  let talk = false, blank = ''
+  for (const raw of said.replace(/\r/g, '').split('\n')) {
+    const last = out.at(-1), marked = /^\s*MM>/i.test(raw), line = raw.trim().replace(/^MM>\s*/i, '').replace(/^buka\s+(?=\S+\.\S|https?:)/i, 'browser ')
+    if (!line) { if (sends(last) && last!.text) { talk = true; blank += '\n' } continue }
+    const [order] = commands('MM> ' + line), to = order?.who.split(/\s+\+\s*/)[0] ?? ''
+    // Words such as "hapus file lama" or "terima kasih" begin like an order, so it has to name an account there is.
+    const another = !!order && (sends(order) ? line.includes('|') && known(to) : !talk && order.verb !== 'unknown' && (TO_ACCOUNT.has(order.verb) && to ? known(to) : /^\S+$/.test(line) || /^browser \S+\.\S+$/i.test(line)))
+    if (sends(last) && !marked && !another) {
+      last!.text += (last!.text ? '\n' : '') + blank + raw.trimEnd()
+      talk = true
+      blank = ''
+      continue
+    }
+    talk = false
+    blank = ''
+    out.push(order ?? { verb: 'unknown', who: line.slice(0, 40), text: '' })
+  }
+  // Some write the end of a line as \n in a message that is all on one line. In front of a small letter it may be a folder.
+  for (const c of out) if (sends(c) && !c.text.includes('\n')) c.text = c.text.replace(/\\n(?=\\n|[^\p{Ll}]|$)/gu, '\n').trim()
+  return out
 }
 
 /** "akun1-akun36, akun38, Budi" for a long list of names; what is missing from a row is seen at once. */
@@ -218,8 +248,8 @@ Tujuannya boleh nama akun, beberapa nama, rentang, nama kelompok, atau semua. La
 Sekarang jawab "Siap" saja.`
 
 const HELP = `bantuan, semua perintah:
-MM> chat AKUN | pesan satu baris
-MM> broadcast AKUN | pesan satu baris
+MM> chat AKUN | pesan satu baris (lewat alat akun boleh berbaris-baris)
+MM> broadcast AKUN | pesan satu baris (sama)
 MM> broadcast AKUN + nama berkas | pesan satu baris (berkas dari halaman Broadcast; "terakhir" untuk yang terbaru)
 MM> daftar (nama akun dan kelompok)
 MM> lihat AKUN (isi chat terakhirnya), atau MM> lihat AKUN | 8 (jumlah pesan), atau MM> lihat AKUN | 1 mulai 1200 (lanjutan satu pesan yang dipotong)
@@ -708,8 +738,7 @@ export class Assistants {
   async direct(id: string, said: string, more: Asking = { room: '', key: '' }): Promise<Reply> {
     const open = this.window(id)
     if (!open) throw new Error('Chat asisten ini belum terbuka di Multi Muse. Minta pengguna membukanya')
-    const lines = said.split('\n').map((l) => l.trim().replace(/^MM>\s*/i, '').replace(/^buka\s+(?=\S+\.\S|https?:)/i, 'browser ')).filter(Boolean)
-    const orders = commands(lines.map((l) => 'MM> ' + l).join('\n')), odd = orders.find((o) => o.verb === 'unknown')
+    const orders = orderList(said, (who) => { try { return targets(who, this.m.store.accounts).length > 0 } catch { return false } }), odd = orders.find((o) => o.verb === 'unknown')
     if (!orders.length || odd) throw new Error(odd ? `Perintah "${odd.who}" tidak ada` : 'Perintahnya kosong')
     // Another room of the same assistant may be at it; that is mostly over soon.
     for (const from = Date.now(); open.working; await sleep(200)) if (Date.now() - from > 30_000) throw new Fault('ASSISTANT_BUSY', 'Masih mengerjakan langkah dari ruang lain. Coba lagi sebentar')
@@ -873,14 +902,17 @@ export class Assistants {
       return this.answer(open, JSON.stringify({ ok: true, file_id: f.id, berkas: f.name, ukuran: f.size, sha256: f.sha256, dari: team[0].name }))
     }
     if (verb === 'status') {
-      const login = { in: 'login', out: 'perlu login', blocked: 'dibatasi Meta', unknown: 'belum dicek' }, view = new Map(m.view().map((v) => [v.id, v]))
+      const back = this.told.getStore(), login = { in: 'login', out: 'perlu login', blocked: 'dibatasi Meta', unknown: 'belum dicek' }, view = new Map(m.view().map((v) => [v.id, v]))
       // One look at a few accounts has to be proof enough; of many only what fits on a line.
-      if (team.length <= 5) return this.answer(open, team.map((a) => {
+      // For a message without an answer yet the account itself is looked at, not only what was noted of it.
+      if (team.length <= 5) { const seen = back ? await this.inbox.check(team.map((a) => a.id)) : new Map<string, number>(), from = Date.now() - 60_000; for (const v of m.view()) view.set(v.id, v); return this.answer(open, team.map((a) => {
         const v = view.get(a.id)
-        return JSON.stringify({ akun: a.name, login: login[a.login], kelompok: a.teams ?? [], sibuk: !!v?.busy, menunggu_izin: !!v?.waiting, auto_approve: a.autoApprove, terakhir_dibaca: ((t) => (t ? new Date(t).toISOString() : null))(Math.max(v?.checkedAt ?? 0, v?.lookedAt ?? 0)), kuota_terpakai: a.usage?.weekly ?? null,
-          tugas: this.mail.active(a.id).map((l) => ({ id_pesan: l.id, judul: l.title, status: l.state, sejak: new Date(l.changed).toISOString(), ...(l.room ? { ruang: l.room } : {}), ...(l.by !== boss.id ? { dari: m.store.account(l.by)?.name } : {}) })) })
-      }).join('\n'))
-      return this.answer(open, 'status:\n' + team.map((a) => [a.name, a.teams && `kelompok ${a.teams.join(' dan ')}`, login[a.login], view.get(a.id)?.busy && 'sedang bekerja', a.autoApprove && 'auto approve', a.usage?.weekly !== undefined && `kuota terpakai ${a.usage.weekly}%`].filter(Boolean).join(', ')).join('\n'))
+        return JSON.stringify({ akun: a.name, login: login[a.login], kelompok: a.teams ?? [], sibuk: !!v?.busy, menunggu_izin: !!v?.waiting, auto_approve: a.autoApprove, terakhir_dibaca: ((t) => (t ? new Date(t).toISOString() : null))(Math.max(v?.checkedAt ?? 0, v?.lookedAt ?? 0, seen.get(a.id) ?? 0)), kuota_terpakai: a.usage?.weekly ?? null,
+          tugas: this.mail.active(a.id).map((l) => ({ id_pesan: l.id, judul: l.title, status: l.state, sejak: new Date(l.changed).toISOString(), ...(l.room ? { ruang: l.room } : {}), ...(l.by !== boss.id ? { dari: m.store.account(l.by)?.name } : {}) })),
+          ...(this.mail.active(a.id).length && (seen.get(a.id) ?? 0) < from ? { catatan: 'Akunnya belum sempat dilihat langsung, jadi status ini catatan lama dan bukan bukti belum selesai. Pastikan dengan lihat' } : {}) })
+      }).join('\n')) }
+      return this.answer(open, 'status:\n' + team.map((a) => [a.name, a.teams && `kelompok ${a.teams.join(' dan ')}`, login[a.login], view.get(a.id)?.busy && 'sedang bekerja', a.autoApprove && 'auto approve', a.usage?.weekly !== undefined && `kuota terpakai ${a.usage.weekly}%`,
+        ...this.mail.active(a.id).map((l) => `${l.id} ${l.state}${l.doing || l.why ? ` (${cut(l.doing ?? l.why!, 90)})` : ''}`)].filter(Boolean).join(', ')).join('\n') + (team.some((a) => this.mail.active(a.id).length) ? '\nStatus pesan adalah catatan terakhir, bukan bukti belum selesai. Kalau terasa janggal, status untuk paling banyak 5 akun melihat langsung ke akunnya' : ''))
     }
     if (verb === 'broadcast') {
       if (!text) throw new Error('Pesan broadcast kosong')

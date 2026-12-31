@@ -9,6 +9,9 @@ export const STILL_MS = 10 * 60_000
 const TWICE_MS = 10 * 60_000
 /** Nobody waits for ever for a room that never got its answer. */
 const HOLD_MS = 30 * 60_000, QUEUE_MS = 60 * 60_000
+/** So long without a look, and what is said of it is said to be old. */
+const UNSEEN_MS = 3 * 60_000, UNSEEN = 'Belum dilihat lagi sejak'
+const clock = (at: number) => new Date(at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
 const GOING: LetterState[] = ['sending', 'sent', 'working']
 
 const words = (text: string) => new Set(text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').slice(0, 400))
@@ -35,6 +38,8 @@ export class Mail {
   /** Changed since the inbox was last told. */
   private fresh = new Set<string>()
   private free: (() => void)[] = []
+  /** When an account was last looked at. That nothing was heard of it means little when nobody looked. */
+  private seen = new Map<string, number>()
 
   constructor(store: Store) { this.store = store }
 
@@ -93,9 +98,11 @@ export class Mail {
     if (l.state !== 'working') this.set(id, 'working', '', now)
     l.last = now
     // Said now and then, not at every word.
-    if (doing && doing !== l.doing && now - l.changed > 30_000) { l.changed = now; l.doing = doing; this.touched(l) }
+    if (doing && doing !== l.doing && (now - l.changed > 30_000 || l.doing?.startsWith(UNSEEN))) { l.changed = now; l.doing = doing; this.touched(l) }
     else if (doing && !l.doing) { l.doing = doing; this.touched(l) }
   }
+
+  looked(account: string, now = Date.now()) { this.seen.set(account, now) }
 
   answered(id: string, chars: number, files: string[]) {
     const l = this.get(id)
@@ -129,7 +136,10 @@ export class Mail {
 
   tick(now = Date.now()) {
     for (const l of this.list) {
-      if (['sent', 'working'].includes(l.state) && now - l.last > STILL_MS) this.set(l.id, 'stalled', `Tidak ada tanda bekerja atau balasan selama ${Math.round(STILL_MS / 60_000)} menit`, now)
+      const seen = Math.max(l.at, this.seen.get(l.account) ?? 0)
+      if (['sent', 'working'].includes(l.state) && now - l.last > STILL_MS) this.set(l.id, 'stalled', now - seen < STILL_MS ? `Tidak ada tanda bekerja atau balasan selama ${Math.round(STILL_MS / 60_000)} menit`
+        : `Akunnya belum bisa dilihat sejak ${clock(seen)}, jadi belum tentu belum selesai. Lihat langsung dengan perintah lihat`, now)
+      else if (['sent', 'working'].includes(l.state) && now - seen > UNSEEN_MS && !l.doing?.startsWith(UNSEEN)) { l.doing = `${UNSEEN} ${clock(seen)}, jadi bisa saja sudah selesai`; l.changed = now; this.touched(l) }
       if (l.state === 'queued' && now - l.at > QUEUE_MS) this.set(l.id, 'failed', 'Akunnya terlalu lama dipakai ruang lain. Kirim lagi nanti', now)
     }
     this.wake()

@@ -1,5 +1,19 @@
 # Perubahan
 
+## 1.6.1
+
+Tidak perlu menyinkronkan ulang Cloudflare.
+
+- Balasan akun lain masuk ke kotak walau Muse masih menjalankan tugas latar atau tugas terjadwal. Dulu tombol "Stop task" di panel samping dibaca sebagai "masih menulis", sehingga balasan yang sudah selesai tertahan dan statusnya tetap sibuk.
+- Kalau tulisan sudah lama tidak bertambah tetapi akunnya masih bekerja, tulisan itu tetap disampaikan dengan catatan. Lanjutannya menyusul untuk pesan yang sama.
+- Akun yang ditunggu balasannya terus dicek sampai 6 jam, makin lama makin jarang. Akun yang masih bekerja tidak lagi menahan giliran akun lain.
+- Perintah status melihat langsung ke akun yang balasannya ditunggu. Kalau akunnya belum sempat dilihat, itu disebut, bukan dilaporkan masih bekerja.
+- Halaman di belakang yang lama tidak berubah saat balasannya ditunggu dimuat ulang sendiri, kecuali ada tulisan Anda di kotaknya.
+- Jawaban lama tidak lagi terkirim ulang ke kotak ketika Muse melanjutkan tulisannya.
+- Pesan berbaris banyak dari asisten sampai utuh. Dulu baris selain yang pertama bisa hilang, atau dijalankan sebagai perintah.
+- Saat internet lambat, chat asisten tetap terbuka dan akun tetap dicek. Dulu dianggap gagal setelah 10 detik.
+- Chat asisten tidak lagi berkedip atau muncul sendiri saat berpindah menu. Jendelanya tetap di tempat Anda meninggalkannya, dan tombol bulat Chat asisten selalu ada untuk memunculkannya lagi.
+
 ## 1.6.0
 
 Yang sudah memakai Sinkronisasi perlu menekan **Perbarui** sekali di menu itu, lalu Authorize di Cloudflare. Pilihan akun dan kuncinya tetap.
