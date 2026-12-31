@@ -10,7 +10,7 @@
   var OUTSIDE = 'nav, aside, header, footer, form, [contenteditable="true"], textarea, [role="dialog"], [role="navigation"]';
   function outermost(list) { return list.filter(function (n) { return !list.some(function (o) { return o !== n && o.contains(n); }); }); }
   function pick(selector, whole) {
-    var list = Array.prototype.filter.call(document.querySelectorAll(selector), function (n) { return !n.closest(OUTSIDE) && shown(n) && !(n.querySelector(selector) && !whole); });
+    var list = Array.prototype.filter.call(document.querySelectorAll(selector), function (n) { return !n.closest(OUTSIDE) && !n.closest('[data-testid^="hatch-chat-file-card-"]') && shown(n) && !(n.querySelector(selector) && !whole); });
     return outermost(list);
   }
   var nodes = pick('[data-message-author-role], [data-role="user"], [data-role="assistant"]', true);
@@ -38,9 +38,27 @@
   }
   var NOISE = /^(copy|copy code|salin|share|bagikan|retry|regenerate|coba lagi|edit|like|dislike|suka|balas|reply|read|dibaca|delivered|terkirim|more|lainnya)$/i;
   var items = nodes.map(function (n) {
-    var text = (n.innerText || '').split('\n').filter(function (l) { return !NOISE.test(l.trim()); }).join('\n').replace(/\n{3,}/g, '\n\n').trim();
-    return { role: role(n), text: text };
-  }).filter(function (m) { return m.text; });
+    // In code a line that is just "edit" or "more" is part of it.
+    var code = Object.create(null), blank = 0;
+    n.querySelectorAll('pre').forEach(function (p) { if (!p.innerText.trim()) blank++; p.innerText.split('\n').forEach(function (l) { code[l.trim()] = true; }); });
+    var text = (n.innerText || '').split('\n').filter(function (l) { return code[l.trim()] || !NOISE.test(l.trim()); }).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    // Something is there that did not come through: said, or nobody would know.
+    if (blank) text += '\n(' + blank + ' blok kode tidak terbaca di halaman)';
+    return { role: role(n), text: text, node: n };
+  });
+  // Files Muse hands over lie beside its words, as cards of their own.
+  document.querySelectorAll('[data-testid^="hatch-chat-file-card-"]').forEach(function (c) {
+    var t = c.querySelector('[title]'), name = t && t.getAttribute('title');
+    if (!name || !shown(c) || c.closest('nav, aside, [role="dialog"]')) return;
+    var i = -1;
+    items.forEach(function (m, k) { if (m.node && (m.node.contains(c) || m.node.compareDocumentPosition(c) & 4)) i = k; });
+    if (i < 0) return;
+    // After the user's words it is the answer itself.
+    if (items[i].role === 'user' && !items[i].node.contains(c)) { items.splice(i + 1, 0, { role: 'muse', text: '', node: c }); i++; }
+    (items[i].files = items[i].files || []).push(name);
+  });
+  items.forEach(function (m) { delete m.node; if (m.files) m.text = (m.text + '\n[berkas: ' + m.files.join(', ') + ']').trim(); });
+  items = items.filter(function (m) { return m.text; });
 
   var want = norm(needle), at = -1, matches = 0;
   if (want) {

@@ -61,7 +61,8 @@
       <div class="send">
         <label class="attach"><input id="lampiran" type="file" multiple disabled={packing} onchange={(e) => { void attach(e.currentTarget.files); e.currentTarget.value = '' }} />{packing ? 'Menyimpan berkas' : 'Lampirkan gambar atau berkas'}</label></div>
       {#if data.files.length}<ul class="files">{#each data.files.toReversed() as f (f.id)}
-        <li><label><input type="checkbox" checked={picked.includes(f.id)} disabled={!picked.includes(f.id) && files.length >= 5} onchange={(e) => (picked = e.currentTarget.checked ? [...picked, f.id] : picked.filter((x) => x !== f.id))} /><span>{f.name}</span></label><span class="soft">{size(f.size)}</span>
+        <li><label><input type="checkbox" checked={picked.includes(f.id)} disabled={!picked.includes(f.id) && files.length >= 5} onchange={(e) => (picked = e.currentTarget.checked ? [...picked, f.id] : picked.filter((x) => x !== f.id))} /><span>{f.name}</span></label><span class="soft">{f.from ? `dari ${f.from}, ` : ''}{size(f.size)}</span>
+          <button class="bare" aria-label="Simpan {f.name} ke folder unduhan" onclick={() => ask('file/save', { id: f.id })}>Simpan</button>
           <button class="bare" aria-label="Hapus {f.name}" onclick={() => ask('file/remove', { id: f.id })}>Hapus</button></li>{/each}</ul>
         <p class="soft">Asisten bisa mengirim atau mengunggah berkas ini kalau Anda minta. Berkas lain di komputer tidak bisa ia lihat.</p>{/if}
       <div class="send">

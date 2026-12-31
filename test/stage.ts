@@ -101,7 +101,10 @@ try {
   await until('utuh terlihat', () => fits('Halo satu'), 3)
 
   // Real clicks all over the switch and its words, each of which has to turn it.
-  const state = () => js(panel(), `document.querySelector('.auto input').checked`), [sx, sy, sw, sh, lx, lw] = JSON.parse(await js(panel(), `(()=>{const s=document.querySelector('.auto input').getBoundingClientRect(),l=document.querySelector('.auto').getBoundingClientRect();return JSON.stringify([s.x,s.y,s.width,s.height,l.x,l.width])})()`)) as number[]
+  await js(panel(), `location.hash='sinkronisasi'`)
+  await until('sakelar per akun di Sinkronisasi', () => js(panel(), `(()=>{if(!document.querySelector('.each label'))[...document.querySelectorAll('button')].find((b)=>b.innerText==='Atur per akun').click();const e=document.querySelector('.each label');e?.scrollIntoView({block:'center'});return !!e})()`))
+  await sleep(300)
+  const state = () => js(panel(), `document.querySelector('.each input').checked`), [sx, sy, sw, sh, lx, lw] = JSON.parse(await js(panel(), `(()=>{const s=document.querySelector('.each input').getBoundingClientRect(),l=document.querySelector('.each label').getBoundingClientRect();return JSON.stringify([s.x,s.y,s.width,s.height,l.x,l.width])})()`)) as number[]
   for (const [x, y] of [[sx + 2, sy + sh / 2], [sx + sw - 2, sy + sh / 2], [sx + sw / 2, sy + 1], [sx + sw / 2, sy + sh + 4], [lx + lw - 14, sy + sh / 2], [sx + 9, sy + sh / 2]]) {
     const was = await state()
     for (const type of ['mousePressed', 'mouseReleased']) await chrome.page(panel(), 'Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 })
@@ -109,6 +112,8 @@ try {
     assert.notEqual(await state(), was, `klik di ${[x - sx, y - sy]}`)
   }
   console.log('ok  sakelar auto approve bisa diklik di mana saja')
+  await js(panel(), `location.hash='muse/${one}'`)
+  await until('kembali ke Muse', () => fits('Halo satu'), 8)
   const page = [...chrome.targets.values()].filter((t) => t.url === `http://127.0.0.1:${SITE}/`).length
   for (const t of chrome.targets.values()) if (t.url === `http://127.0.0.1:${SITE}/`) await js(t.targetId, `document.querySelector('textarea').value='belum dikirim'`)
   const reading = call('account/usage', { id: one }).catch(() => {})

@@ -61,13 +61,20 @@ const CROWD = Array.from({ length: 9 }, (_, i) => `Ramai${i + 1}`)
 let failed = false
 try {
   await until('program menyala', () => fetch(HOME + '/api/ping').then(() => true))
-  await call('settings', { quotaEvery: 0 })
+  // Nothing is approved by itself, and answers are read all the same.
+  await call('settings', { quotaEvery: 0, resume: false })
   const ids: string[] = []
   for (const name of ['Bos', 'Satu', 'Dua', ...CROWD]) {
     const { id } = await call('account/add', { name })
     writeFileSync(join(data, 'import', id + '.json'), JSON.stringify([{ domain: '127.0.0.1', name: 'session_token', value: name, path: '/', secure: false, httpOnly: true, hostOnly: true }]))
     ids.push(id)
   }
+  // New accounts begin as the user chose, and the ones there are stay as they were.
+  await call('settings', { approveNew: true })
+  const { id: fresh } = await call('account/add', { name: 'Baru' }), seen = (await state()).accounts
+  assert.deepEqual([seen.find((a: any) => a.id === fresh).autoApprove, seen.find((a: any) => a.id === ids[1]).autoApprove], [true, false])
+  await call('account/remove', { id: fresh }); await call('settings', { approveNew: false })
+  console.log('ok  akun baru langsung auto approve kalau dipilih')
   await call('assistant/save', { id: ids[0] })
   await assert.rejects(call('inbox/assign', { id: ids[0], ids: [ids[1]] }), /Sambungkan Cloudflare/)
   console.log('ok  tanpa Cloudflare tidak ada yang disambungkan')

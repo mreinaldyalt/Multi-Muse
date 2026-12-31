@@ -1,12 +1,15 @@
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Upload } from './chat.ts'
+import { Fault } from './fault.ts'
 import type { Store } from './store.ts'
 import type { StoredFile } from './types.ts'
 
-const LIMIT = 20 * 1048576
-const KEPT = 60
+export const LIMIT = 20 * 1048576
+const KEPT = 60, RECEIVED = 40
+/** What can be read as words. */
+const WORDS = /\.(md|txt|csv|tsv|json|jsonl|log|html?|xml|ya?ml|js|ts|py|css|sql|ini|toml|srt|vtt)$/i
 
 /** Files the user put here to send along with broadcasts, so that an assistant only has to name one. */
 export class Files {
@@ -17,7 +20,7 @@ export class Files {
     this.store = store
     mkdirSync(join(store.dir, 'berkas'), { recursive: true })
     this.list = store.read<StoredFile[]>('berkas.json') ?? []
-    rmSync(join(store.dir, 'kiriman'), { recursive: true, force: true })
+    for (const left of ['kiriman', 'terima']) rmSync(join(store.dir, left), { recursive: true, force: true })
   }
 
   private path(f: StoredFile) { return join(this.store.dir, 'berkas', f.id) }
@@ -29,14 +32,41 @@ export class Files {
     if (!name || !bytes.length) throw new Error('Berkasnya kosong')
     if (bytes.length > LIMIT) throw new Error('Lampiran paling besar 20 MB')
     const old = this.list.find((f) => f.name.toLowerCase() === name.toLowerCase())
-    if (!old && this.list.length >= KEPT) throw new Error(`Sudah ada ${KEPT} berkas. Hapus dulu yang tidak dipakai`)
-    const file = { id: 'f' + randomBytes(6).toString('hex'), name, type: String(b.type ?? '').slice(0, 100), size: bytes.length, at: Date.now() }
-    writeFileSync(this.path(file), bytes)
-    this.list = [...this.list.filter((f) => f !== old), file]
-    this.store.write('berkas.json', this.list)
-    if (old) rmSync(this.path(old), { force: true })
+    if (!old && this.list.filter((f) => !f.from).length >= KEPT) throw new Error(`Sudah ada ${KEPT} berkas. Hapus dulu yang tidak dipakai`)
+    const file = { id: 'f' + randomBytes(6).toString('hex'), name, type: String(b.type ?? '').slice(0, 100), size: bytes.length, at: Date.now(), sha256: createHash('sha256').update(bytes).digest('hex') }
+    this.put(file, bytes, old ? [old] : [])
     return file
   }
+
+  private put(file: StoredFile, bytes: Buffer, gone: StoredFile[]) {
+    writeFileSync(this.path(file), bytes)
+    this.list = [...this.list.filter((f) => !gone.includes(f)), file]
+    this.store.write('berkas.json', this.list)
+    for (const f of gone) rmSync(this.path(f), { force: true })
+  }
+
+  /** From an account. It never takes the place of what the user or another account has put here, and the oldest of these make room. */
+  receive(given: string, bytes: Buffer, from: string, sha256: string): StoredFile {
+    if (!bytes.length) throw new Error('Berkasnya kosong')
+    const clean = given.replace(/[|,+\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(-100), dot = clean.lastIndexOf('.'), at = dot > 0 ? dot : clean.length
+    const taken = (n: string) => this.list.some((f) => f.name.toLowerCase() === n.toLowerCase() && f.from !== from)
+    let name = clean
+    for (let i = 1; taken(name); i++) name = `${clean.slice(0, at)} (${from.replace(/[|,+]+/g, ' ')}${i > 1 ? ` ${i}` : ''})${clean.slice(at)}`
+    const file: StoredFile = { id: 'f' + randomBytes(6).toString('hex'), name, type: '', size: bytes.length, at: Date.now(), from, sha256 }, received = this.list.filter((f) => f.from && f.name.toLowerCase() !== name.toLowerCase())
+    this.put(file, bytes, [...this.list.filter((f) => f.name.toLowerCase() === name.toLowerCase()), ...received.slice(0, Math.max(0, received.length - RECEIVED + 1))])
+    return file
+  }
+
+  /** Part of a file that is made of words, and how much there is of it. */
+  words(file: StoredFile, from: number, most: number): { text: string; total: number; next: number | null } {
+    if (!WORDS.test(file.name)) throw new Fault('FILE_NOT_TEXT', `"${file.name}" bukan berkas teks. Pakai terima ${file.name}`)
+    const all = readFileSync(this.path(file), 'utf8'), start = Math.min(Math.max(0, from), all.length)
+    let end = Math.min(all.length, start + most)
+    if (end < all.length && /[\ud800-\udbff]/.test(all[end - 1])) end--
+    return { text: all.slice(start, end), total: all.length, next: end < all.length ? end : null }
+  }
+
+  bytes(id: string): Buffer { const f = this.list.find((x) => x.id === id); if (!f) throw new Error('Berkasnya sudah dihapus'); return readFileSync(this.path(f)) }
 
   remove(id: string) {
     const file = this.list.find((f) => f.id === id)

@@ -2,11 +2,12 @@ import { execFile, spawn } from 'node:child_process'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { freemem, totalmem } from 'node:os'
-import { extname, join } from 'node:path'
+import { dirname, extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { openInUsersBrowser } from './browser.ts'
 import { Chrome, sleep } from './chrome.ts'
 import { encodeCookies, inSite, nameFromFile, parseCookies, serveSite, type Parsed } from './cookies.ts'
+import { Mail } from './mail.ts'
 import { Manager } from './manager.ts'
 import { guardPage, webPage, openPage, restPage } from './pages.ts'
 import { Store } from './store.ts'
@@ -17,12 +18,14 @@ import { Vault } from './vault.ts'
 import { Batches, splitPrompts } from './batch.ts'
 import { lock, unlock } from './backup.ts'
 import { compose, deliver, handoffText, lostText, reachedMuse, readChat } from './chat.ts'
+import { Downloads, keep, reveal } from './downloads.ts'
 import { Files } from './files.ts'
 import { Inbox } from './inbox.ts'
 import { Groups } from './group.ts'
 import { Shelf, toSkill } from './library.ts'
 import { parseProxy, timeProxy } from './proxy.ts'
 import { Assistants } from './assistant.ts'
+import { Parcels } from './parcel.ts'
 import { Tasks } from './tasks.ts'
 import { Updater } from './update.ts'
 import type { Account, Cookie, Library, Settings, Snapshot } from './types.ts'
@@ -55,16 +58,18 @@ const releases = process.env.MM_RELEASES ?? (process.env.MM_DATA ? '' : undefine
 const updater = new Updater(ROOT, DATA, releases)
 const shelf = new Shelf(store, () => manager.onChange())
 const screens = new Screens(manager, join(DATA, 'unggah'))
-const web = new Web(manager, HOME)
-const inbox = new Inbox(manager)
+const web = new Web(manager, HOME), downloads = new Downloads()
+const mail = new Mail(store), inbox = new Inbox(manager, mail)
+assistants.mail = mail
+assistants.parcels = new Parcels(manager, files, downloads)
 assistants.inbox = inbox
 inbox.onAssign = (id) => assistants.connect(id)
 inbox.busy = () => assistants.view().length > 0
-inbox.line.onAsk = async (who, steps) => {
+inbox.line.onAsk = async (who, steps, more) => {
   const from = Date.now(), verbs = steps.split('\n').map((l) => l.trim().split(/\s/)[0]).join('+')
   // What each call costs, without what was in it.
   const cost = (n: number, what: string) => console.log(`${new Date(from).toLocaleTimeString('id-ID')} ${verbs.slice(0, 80)}: ${((Date.now() - from) / 1000).toFixed(1)} dtk, ${n} huruf${what}`)
-  try { const got = await assistants.direct(who, steps); cost(got.text.length, got.image ? ' + gambar' : ''); return got } catch (e) { cost((e as Error).message.length, ' (gagal)'); throw e }
+  try { const got = await assistants.direct(who, steps, more); cost(got.text.length, got.image ? ' + gambar' : ''); return got } catch (e) { cost((e as Error).message.length, ' (gagal)'); throw e }
 }
 inbox.line.onChange = () => { push(); if (inbox.line.up) for (const a of assistants.view()) assistants.connect(a.account) }
 assistants.web = web
@@ -91,11 +96,18 @@ const bring = (id: string) => { for (const l of listeners) l.write(`event: go\nd
 chrome.onKey = (n) => { const a = store.accounts[n - 1]; if (a) bring(a.id) }
 assistants.onShow = bring
 assistants.onSay = tasks.onDone = (text, bad) => { for (const l of listeners) l.write(`event: say\ndata: ${JSON.stringify({ text, bad })}\n\n`) }
+chrome.onDownload = (method, params) => downloads.hear(method, params)
+downloads.onDone = (name, file, tab) => {
+  store.note({ account: manager.ownerOf(tab), kind: 'info', text: `Mengunduh ${name}`, detail: file, file })
+  assistants.onSay(`${name} tersimpan di ${dirname(file)}. Buka lewat Aktivitas`, false)
+  push()
+}
+downloads.onFailed = (name, tab) => { store.note({ account: manager.ownerOf(tab), kind: 'error', text: `Unduhan ${name} gagal atau dibatalkan` }); push() }
 const listeners = new Set<ServerResponse>()
 let memory: Snapshot['memory'] = null
 
 const snapshot = (): Snapshot => ({
-  accounts: manager.view(), assistants: assistants.view(), inbox: inbox.view(), update: updater.state, web: web.view(), files: files.list, settings: store.settings, log: store.log.slice(-200), broadcast: tasks.broadcast, waiting: tasks.waiting, watch: manager.watchInfo(),
+  accounts: manager.view(), assistants: assistants.view(), inbox: inbox.view(), letters: mail.view(), update: updater.state, web: web.view(), files: files.list, settings: store.settings, log: store.log.slice(-200), broadcast: tasks.broadcast, waiting: tasks.waiting, watch: manager.watchInfo(),
   collecting: manager.collecting,
   revs: { groups: groups.rev, batch: batches.rev, library: shelf.rev },
   chrome: { running: chrome.alive, name: chrome.name, version: chrome.version }, memory,
@@ -111,7 +123,7 @@ function push() {
     for (const l of listeners) l.write(line)
   }, 120)
 }
-updater.onChange = web.onChange = push
+updater.onChange = web.onChange = mail.onChange = push
 const forward = manager.onChange
 manager.onChange = () => { assistants.regrouped(); forward(); web.sync(); push() }
 
@@ -148,7 +160,7 @@ const actions: Record<string, (b: Body) => unknown> = {
   'account/change': (b) => manager.change(b.id, b),
   'account/approve-all': (b) => manager.approveAll(b.on === true),
   'account/move': (b) => { if (b.leave !== b.join) manager.change(b.id, { leave: b.leave, join: b.join }); manager.move(b.id, Number(b.to)) },
-  'account/remove': async (b) => { await assistants.remove(b.id); inbox.forget(b.id); await manager.remove(b.id) },
+  'account/remove': async (b) => { await assistants.remove(b.id); inbox.forget(b.id); mail.forget(b.id); await manager.remove(b.id) },
   'team/save': (b) => {
     const old = String(b.old ?? ''), name = manager.saveTeam(old, String(b.name ?? ''), ids(b.ids))
     assistants.renamed(old, name)
@@ -183,6 +195,8 @@ const actions: Record<string, (b: Body) => unknown> = {
   'inbox/disconnect': () => inbox.disconnect(),
   'inbox/assign': (b) => assistants.hear(b.id, ids(b.ids)),
   'file/add': (b) => { const f = files.add(b); push(); return f },
+  // A copy among the user's downloads, shown there; never over something that has that name already.
+  'file/save': (b) => { const file = files.list.find((f) => f.id === b.id); if (!file) throw new Error('Berkasnya sudah dihapus'); reveal(keep(file.name, files.bytes(file.id))) },
   'file/remove': (b) => { files.remove(b.id); push() },
   'extension/talk': (b) => manager.talkExtension(b.id),
   'extension/state': (b) => manager.extensionState(b.id),
@@ -296,6 +310,12 @@ const actions: Record<string, (b: Body) => unknown> = {
   },
   'broadcast/start': (b) => { tasks.startBroadcast(ids(b.ids), String(b.text ?? ''), ids(b.files)) },
   'broadcast/cancel': () => tasks.cancelBroadcast(),
+  // Which file is looked up here: a page never gets to say what is opened.
+  'download/show': (b) => {
+    const file = store.log.findLast((l) => l.at === b.at && l.file)?.file
+    if (!file) throw new Error('Catatan unduhannya sudah tidak ada')
+    reveal(file)
+  },
   'log/clear': () => { store.clearLog(); push() },
   settings: (b) => {
     const s: Settings = store.settings
@@ -304,7 +324,7 @@ const actions: Record<string, (b: Body) => unknown> = {
     if (['system', 'light', 'dark'].includes(b.theme)) s.theme = b.theme
     if ([0, 6, 12, 24].includes(b.quotaEvery)) s.quotaEvery = b.quotaEvery
     if ([0, 1, 2, 4, 6, 10, 15].includes(b.atOnce)) s.atOnce = b.atOnce
-    for (const key of ['resume', 'updateDownload', 'updateRestart', 'updateNotify', 'free'] as const) if (typeof b[key] === 'boolean') s[key] = b[key]
+    for (const key of ['resume', 'approveNew', 'updateDownload', 'updateRestart', 'updateNotify', 'free'] as const) if (typeof b[key] === 'boolean') s[key] = b[key]
     store.save()
     if (typeof b.free === 'boolean') for (const a of assistants.view()) assistants.connect(a.account)
     push()
@@ -418,6 +438,7 @@ async function quit(again = false) {
   const open = assistants.view().filter((s) => s.open).map((s) => s.account)
   store.save()
   manager.watching = false
+  manager.ending = true
   await Promise.race([chrome.end(), sleep(8000)])
   await sleep(500)
   if (again) {
@@ -483,6 +504,7 @@ server.listen(PORT, 'localhost', async () => {
   if (!running) await manager.collect().catch((e: Error) => store.note({ kind: 'error', text: e.message }))
   if (!running) showPanel()
   manager.watching = store.settings.resume
+  mail.start()
   inbox.start()
   for (const id of store.read<string[]>('buka.json') ?? []) void assistants.open(id).catch(() => {})
   store.drop('buka.json')

@@ -1,5 +1,6 @@
 import type { Upload } from './chat.ts'
 import { sleep, type Chrome } from './chrome.ts'
+import { Fault } from './fault.ts'
 import { SCRIPTS } from './manager.ts'
 
 /** What an assistant can do on a page, in the words it uses for it. */
@@ -27,6 +28,12 @@ export function byName(text: string, name: string): number[] {
   const all = [...text.matchAll(/\[(\d+)\] [a-z ]+ "([^"]*)"/g)].map((m) => ({ n: Number(m[1]), name: m[2].toLowerCase() })), w = name.toLowerCase()
   const whole = all.filter((x) => x.name === w)
   return [...new Set((whole.length ? whole : all.filter((x) => x.name.includes(w))).map((x) => x.n))]
+}
+
+/** Whether it is still the same thing. Counters go up and names are cut off at different lengths. */
+export function sameName(a: string, b: string): boolean {
+  const [x, y] = [a, b].map((t) => t.toLowerCase().replace(/[\d…]+/g, ' ').replace(/\s+/g, ' ').trim())
+  return !x || !y || x.includes(y) || y.includes(x)
 }
 
 /** What came and what went, line by line, or all of it when that is hardly more. */
@@ -156,6 +163,8 @@ export class Hands {
   /** How much of a page could not be used before something was done to it. */
   private offs = new Map<string, number>()
   private last = new Map<string, { url: string; lines: string[] }>()
+  /** What each number was called when it was last told, for each page. */
+  private told = new Map<string, Map<number, string>>()
   /** Only what is different from the last time, unless `whole` is asked for or most of it is: what was read before is still known. */
   async look(tab: string, whole = true, max = 4500): Promise<Look> {
     const seen = await this.ask<Look & { next: number }>(tab, 'look', { next: this.next, max })
@@ -163,6 +172,10 @@ export class Hands {
     const lines = seen.text.split('\n'), was = this.last.get(tab)
     for (const t of this.last.keys()) if (!this.chrome.targets.has(t)) this.last.delete(t)
     this.last.set(tab, { url: seen.url, lines })
+    for (const t of this.told.keys()) if (!this.chrome.targets.has(t)) this.told.delete(t)
+    const names = this.told.get(tab) ?? new Map<number, string>()
+    for (const [, n, name] of seen.text.matchAll(/^\[(\d+)\] [a-z ]+ "([^"]*)"/gm)) names.set(Number(n), name)
+    this.told.set(tab, names)
     const text = !whole && was?.url === seen.url ? changes(was.lines, lines) : seen.text
     return { ...seen, text, said: this.said.get(tab)?.splice(0) ?? [] }
   }
@@ -217,6 +230,9 @@ export class Hands {
     if (at.gone) throw new Error(`Nomor ${n} sudah tidak ada di halaman`)
     for (const from = Date.now(); at.off && !at.gone && Date.now() - from < 5000;) { await sleep(300); at = await this.ask<Found>(tab, 'find', args) }
     if (at.gone) throw new Error(`Nomor ${n} sudah tidak ada di halaman`)
+    // Sites use the same button again for something else; a number means what it was when it was told.
+    const was = /^\[?\d+\]?$/.test(who) ? this.told.get(tab)?.get(n) : undefined
+    if (was && at.name && !sameName(was, at.name)) throw new Fault('BROWSER_SNAPSHOT_STALE', `Nomor ${n} sudah berganti isi: tadi "${was}", sekarang "${at.name}". Lihat halamannya lagi (halaman), lalu pilih`)
     if (at.off) throw new Error(`Nomor ${n} "${at.name}" sedang tidak bisa dipakai`)
     return { ...at, n }
   }

@@ -38,6 +38,7 @@ static class Hide {
   [DllImport("user32")] static extern bool UnregisterHotKey(IntPtr window, int id);
   [DllImport("user32")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32")] static extern bool SetForegroundWindow(IntPtr window);
+  [DllImport("user32")] static extern bool IsHungAppWindow(IntPtr window);
   [DllImport("user32")] static extern short GetAsyncKeyState(int key);
   [DllImport("user32")] static extern bool AttachThreadInput(uint from, uint to, bool on);
   struct Rect { public int l, t, r, b; }
@@ -94,13 +95,13 @@ static class Hide {
 
   static void Say(string text) { try { Console.Out.WriteLine(text); Console.Out.Flush(); } catch { } }
 
-  static void Lay() {
+  static void Lay(bool raise = false) {
     Rect p;
     if (shown == IntPtr.Zero || !GetWindowRect(panel, out p) || IsIconic(panel)) return;
     // Measured here: a page is sometimes told an old size of its own window. The border is as wide on three sides.
     int side = Math.Max(0, (p.r - p.l - place[4]) / 2), left = p.l + side, top = p.b - side - place[5];
     if (IsZoomed(shown)) ShowWindow(shown, 4); // by Win+Up while typing in it
-    SetWindowPos(shown, IntPtr.Zero, left + place[0] - place[6], top + place[1] - place[7], place[2] + 2 * place[6], place[3] + place[7] + place[6], 0x10);
+    SetWindowPos(shown, IntPtr.Zero, left + place[0] - place[6], top + place[1] - place[7], place[2] + 2 * place[6], place[3] + place[7] + place[6], raise ? 0x10u : 0x14u);
   }
 
   /** Where the panel shows through, five numbers each: left, top, width, height and corner in its page. Clicks go there too. */
@@ -158,7 +159,8 @@ static class Hide {
       }
       shown = window;
       Cut(Math.Min(openW, place[2]), Math.Min(openH, place[3]));
-      Lay();
+      Lay(true);
+      Float(GetForegroundWindow());
       Cut(openW, openH); // a new size makes Chrome take the cut away
       ShowWindow(window, 4);
       Rect now;
@@ -175,18 +177,16 @@ static class Hide {
   }
 
   static readonly HashSet<IntPtr> floats = new HashSet<IntPtr>();
-  /** The chats of assistants stay above Muse, but go behind with it once the user is in another program. */
+  /**
+   * The chats of assistants come above Muse when the user goes to it. They are never left on top of everything: that is only
+   * the way to lift a window without giving it the typing, and it is taken back at once, so that no other program can end up under them.
+   */
   static void Float(IntPtr front) {
-    if (front == IntPtr.Zero) return;
-    uint process;
-    GetWindowThreadProcessId(front, out process);
-    bool above = (GetLong(front, -20).ToInt64() & 8) != 0;
+    if (front == IntPtr.Zero || (front != panel && front != shown)) return;
     foreach (var f in floats) {
-      if (IsIconic(f)) continue;
-      bool top = (GetLong(f, -20).ToInt64() & 8) != 0;
-      if (process == chrome) { if (!top) SetWindowPos(f, new IntPtr(-1), 0, 0, 0, 0, 0x13); }
-      // The list Alt+Tab shows is on top of everything itself; what is chosen there comes right after it.
-      else if (top && !above) { SetWindowPos(f, new IntPtr(-2), 0, 0, 0, 0, 0x13); SetWindowPos(f, front, 0, 0, 0, 0, 0x13); }
+      if (IsIconic(f) || IsHungAppWindow(f)) continue;
+      SetWindowPos(f, new IntPtr(-1), 0, 0, 0, 0, 0x4013);
+      SetWindowPos(f, new IntPtr(-2), 0, 0, 0, 0, 0x4013);
     }
   }
 
@@ -207,7 +207,7 @@ static class Hide {
     GetWindowThreadProcessId(window, out process);
     int now = Environment.TickCount;
     bool chosen = Down(1) || Down(2) || Down(0x12) || Down(0x5B);
-    if (process == chrome && window != typing) {
+    if (process == chrome && window != typing && !floats.Contains(window)) {
       bool work = window != shown && window != leaving && (ours.Contains(window) || IsIconic(window));
       if (work) stolen = now;
       if (work || (now - stolen < 700 && !chosen && !(window == shown && typing == panel))) { Back(); return; }
@@ -220,6 +220,8 @@ static class Hide {
     // In the middle of a click it would be lost, so that is waited for.
     if ((GetAsyncKeyState(1) & 0x8000) != 0) { SetTimer(IntPtr.Zero, IntPtr.Zero, 60, IntPtr.Zero); return; }
     if (typing == IntPtr.Zero || !IsWindowVisible(typing) || IsIconic(typing)) return;
+    // Tied to one that does not answer, neither would take any typing until it does.
+    if (IsHungAppWindow(typing) || IsHungAppWindow(GetForegroundWindow())) return;
     uint process, me = GetCurrentThreadId(), front = GetWindowThreadProcessId(GetForegroundWindow(), out process);
     if (process != chrome) return; // the user is in another program by now
     AttachThreadInput(me, front, true);
@@ -242,7 +244,13 @@ static class Hide {
     if (process != chrome) return;
     if (window == panel) { Lay(); return; }
     if (window == shown) { if (place != null) { if (IsZoomed(window)) Lay(); Cut(openW, openH); } return; }
-    if (window == leaving) return;
+    if (window == leaving || floats.Contains(window)) return;
+    // Whatever it was taken for while it had no name yet.
+    if (ours.Contains(window) || guessed.Contains(window)) {
+      var called = new StringBuilder(8);
+      GetWindowText(window, called, 8);
+      if (called.ToString().StartsWith("mf:")) { ours.Remove(window); Unmade(window); SetLong(window, -20, new IntPtr(GetLong(window, -20).ToInt64() & ~0x80L)); SetWindowRgn(window, IntPtr.Zero, true); ShowWindowAsync(window, 4); }
+    }
     if (!ours.Contains(window)) {
       if (!IsWindowVisible(window)) return;
       // One that comes up in full, and is still wanted out of sight.

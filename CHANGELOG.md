@@ -1,5 +1,25 @@
 # Perubahan
 
+## 1.6.0
+
+Yang sudah memakai Sinkronisasi perlu menekan **Perbarui** sekali di menu itu, lalu Authorize di Cloudflare. Pilihan akun dan kuncinya tetap.
+
+- Jawaban panjang dari akun lain tidak lagi terpotong di 8.000 huruf. Yang panjang dibaca per bagian, dan bila ada yang belum ikut, itu disebut.
+- Tiap pesan asisten ke akun lain punya nomor dan status: antre, terkirim, dikerjakan, macet, dibalas, atau gagal. Bisa dilihat di Sinkronisasi, dan ditanyakan asisten tanpa membuka chat akunnya.
+- Akun yang diam 10 menit tanpa tanda bekerja dilaporkan macet, jadi asisten tidak menunggu tanpa akhir.
+- Pesan yang sama tidak terkirim dua kali. Kalau dua chat asisten memakai akun yang sama, yang kedua mengantre lalu terkirim sendiri.
+- Berkas yang dilampirkan akun lain bisa diambil asisten, dibaca per bagian, dan disimpan dari halaman Broadcast.
+- Sinkronisasi menampilkan keadaan tiap akun: menyambungkan, perlu login, atau kapan terakhir dibaca. Akun yang dilepas langsung tidak bisa dibaca lagi, dan yang dipasang lagi langsung tersambung.
+- Alat Cloudflare diunduh sekali saja dan disimpan (sekitar 190 MB), jadi Perbarui berikutnya langsung membuka halaman Authorize. Lamanya unduhan ditampilkan, dan tulisan "versi lama" hilang begitu selesai.
+- Balasan tetap dibaca walau "Lanjutkan auto approve" dimatikan.
+- Sakelar auto approve, untuk semua atau per akun, pindah ke Sinkronisasi. Ada sakelar baru supaya akun yang baru didaftarkan langsung menyala; bawaannya mati.
+- Jendela chat asisten tidak lagi tertahan di depan saat pindah ke program lain.
+- Chat asisten tidak lagi membeku ketika halamannya memunculkan dialog.
+- Unduhan dari halaman Muse masuk ke folder unduhan Windows, tercatat di Aktivitas, dan bisa ditampilkan di foldernya.
+- Pesan ke akun di latar tidak lagi hilang karena diketik sebelum kotak pesan Muse siap, dan tombol atau berkas di dalam chat yang memuat kata "kirim" tidak lagi tertekan sebagai tombol kirim.
+- Pratinjau isi berkas tidak lagi dibaca sebagai balasan.
+- Alamat e-mail yang ikut tertulis tidak lagi menjadi bagian nama akun.
+
 ## 1.5.2
 
 - Asisten: sakelar baru **Langsung kerjakan tanpa minta izin**. Kalau dinyalakan, asisten tidak bertanya lagi sebelum bertindak, termasuk untuk tombol bayar dan hapus. Bawaannya mati.

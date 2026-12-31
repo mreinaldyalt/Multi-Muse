@@ -68,9 +68,6 @@
     {#if a.phase !== 'closed' && !a.hidden}<button onclick={() => ask('account/close', { id: a.id })}>Tutup</button>{/if}
   </div>
 
-  <label class="row"><span><b>Auto approve</b><small>Semua izin disetujui sendiri, juga saat akunnya tertutup</small></span>
-    <input class="switch" type="checkbox" role="switch" checked={a.autoApprove} onchange={(e) => ask('account/change', { id: a.id, autoApprove: e.currentTarget.checked })} /></label>
-
   <div class="row"><span><b>Extension Muse</b><small>{a.extension ? 'Terpasang di jendela Chrome akun ini' : 'Dipasang di jendela Chrome akun ini, bukan di panel'}</small></span>
     <button disabled={!!working} onclick={extension}>{working === 'extension' ? 'Membuka' : a.extension ? 'Buka' : 'Pasang'}</button></div>
 

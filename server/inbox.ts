@@ -1,7 +1,9 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { read, type Message } from './chat.ts'
 import { sleep } from './chrome.ts'
-import { Cloud } from './cloud.ts'
+import { Cloud, VERSION } from './cloud.ts'
+import { Fault } from './fault.ts'
+import type { Mail } from './mail.ts'
 import { SCRIPTS, type Live, type Manager, type Probe } from './manager.ts'
 import { Line } from './line.ts'
 import type { InboxView } from './types.ts'
@@ -18,12 +20,15 @@ export const askMark = (text: string) => mark(text.replace(/\s+/g, ' ').trim().s
 type Kept = {
   url: string; push: string
   reads: Record<string, string[]>
-  keys: Record<string, { key: string; linked: boolean; hands?: boolean; free?: boolean }>
+  keys: Record<string, { key: string; linked: boolean; hands?: boolean; free?: boolean; version?: number }>
   seen: Record<string, Seen>
   /** What each assistant has asked an account, as fingerprints: answers to that are the ones it may be waiting for. */
   asked: Record<string, Asked[]>
+  /** Accounts taken away from an assistant that the inbox has not been told of yet. */
+  drops?: { reader: string; account: string }[]
 }
-type Asked = { by: string; ask: string; at?: number; got?: boolean }
+/** `id`: the message it was, see mail.ts; `got`: answered, since then. */
+type Asked = { by: string; ask: string; at?: number; got?: boolean; since?: number; id?: string }
 /** What one stay at a page has shown so far. */
 type Eye = { from: number; last: string; stable: number; quiet: number; worked: boolean; ready: boolean }
 /** So long an account that was asked something is looked at before the others. */
@@ -34,22 +39,24 @@ const WAITED_MS = 2 * 3_600_000
 const SETTLED_MS = 7000
 /** When an assistant waits for it, and the page itself says that Muse is not writing. */
 const SOON_MS = 3000
+/** What is still added to an answer so long after it began belongs to it. Later it is a report of the account's own, which wakes nobody. */
+const PARTS_MS = 15 * 60_000
 const FILE = 'kotak.json'
 
-export type Said = { key: string; ask: string; asked: string; text: string }
+export type Said = { key: string; ask: string; asked: string; text: string; files: string[] }
 /** Each question in a conversation that got an answer, with what tells it apart from the same words said before. */
 export function answers(messages: Message[]): Said[] {
   const out: Said[] = []
-  let ask: string | null = null, text: string[] = [], before = ''
+  let ask: string | null = null, text: string[] = [], before = '', files: string[] = []
   const close = () => {
     if (ask === null || !text.length) return
     const all = text.join('\n\n')
     // With the answer before it, as the same short answer may well come twice.
-    out.push({ asked: ask, ask: askMark(ask), text: all, key: mark(JSON.stringify([before, ask, all])) })
+    out.push({ asked: ask, ask: askMark(ask), text: all, files, key: mark(JSON.stringify([before, ask, all])) })
     before = text.at(-1)!
   }
   for (const m of messages) {
-    if (m.role === 'user') { close(); ask = m.text; text = [] } else text.push(m.text)
+    if (m.role === 'user') { close(); ask = m.text; text = []; files = [] } else { text.push(m.text); files.push(...m.files ?? []) }
   }
   close()
   return out
@@ -62,7 +69,7 @@ export function since(list: Said[], seen: { key: string; ask: string; length: nu
   at = list.findLastIndex((x) => x.ask === seen.ask)
   if (at < 0) return null
   const grown = list[at], more = grown.text.length > seen.length ? grown.text.slice(seen.length).trim() : grown.text
-  return [...(more ? [{ ...grown, text: more }] : []), ...list.slice(at + 1)]
+  return [...(more ? [{ ...grown, text: more, files: grown.files.filter((f) => more.includes(f)) }] : []), ...list.slice(at + 1)]
 }
 
 /**
@@ -78,6 +85,7 @@ export class Inbox {
   /** Whether there is an assistant at all. */
   busy = () => false
   private cloud: Cloud
+  private mail: Mail
   private kept: Kept | null = null
   private step = ''
   private reason = ''
@@ -87,17 +95,18 @@ export class Inbox {
   /** Whether the inbox knows the present keys. */
   private synced = false
 
-  constructor(m: Manager) {
+  constructor(m: Manager, mail: Mail) {
     this.m = m
+    this.mail = mail
     this.cloud = new Cloud(m.store.dir)
-    m.reader = { wants: (id) => this.readers(id).length > 0, hurry: (id) => this.hurry(id), open: (id, live) => this.reading(id, live) }
+    m.reader = { any: () => Object.keys(this.kept?.reads ?? {}).length > 0 || Object.keys(this.kept?.asked ?? {}).some((id) => this.owed(id, WAITED_MS).length > 0), wants: (id) => this.readers(id).length > 0, hurry: (id) => this.hurry(id), open: (id, live) => this.reading(id, live) }
   }
 
   /** Once the stored keys can be read. */
   start() {
     this.kept = this.m.store.locked<Kept>(FILE)
     if (this.kept && !(this.kept.reads && this.kept.keys && this.kept.asked)) this.kept = null
-    setInterval(() => this.follow(), 2000).unref()
+    setInterval(() => { this.follow(); void this.report() }, 2000).unref()
     this.line.start()
   }
 
@@ -105,7 +114,8 @@ export class Inbox {
     const { kept } = this
     // Until an account was seen once, what is new in it cannot be told from what is old.
     const fresh = [...new Set(Object.values(kept?.reads ?? {}).flat())].filter((id) => !kept?.seen[id] && !/out|blocked/.test(this.m.store.account(id)?.login ?? 'out'))
-    return { fresh, hands: this.line.up, old: this.line.old, on: !!kept, step: this.step, reason: this.reason, reads: kept?.reads ?? {}, linked: Object.entries(kept?.keys ?? {}).filter(([, k]) => k.linked).map(([id]) => id) }
+    const read = Object.fromEntries([...this.readAt])
+    return { fresh, read, renew: !!kept && (this.line.old || (this.line.up && this.line.version < VERSION)), hands: this.line.up, old: this.line.old, on: !!kept, step: this.step, reason: this.reason, reads: kept?.reads ?? {}, linked: Object.entries(kept?.keys ?? {}).filter(([, k]) => k.linked).map(([id]) => id) }
   }
   private save() { if (this.kept) this.m.store.lock(FILE, this.kept); this.m.onChange() }
 
@@ -118,7 +128,9 @@ export class Inbox {
       const old = this.kept
       // In the same place the assistants' keys still hold; elsewhere they need new ones.
       this.kept = { url, push, reads: old?.reads ?? {}, seen: old?.seen ?? {}, asked: old?.asked ?? {}, keys: old?.url === url ? old.keys : {} }
+      if (old?.url === url) this.kept.drops = old.drops
       this.synced = false
+      this.mail.again()
       this.save()
     } catch (e) { this.reason = (e as Error).message } finally { this.step = ''; this.m.onChange() }
     if (this.kept) for (const boss of Object.keys(this.kept.reads)) this.onAssign(boss)
@@ -127,6 +139,7 @@ export class Inbox {
   /** Stops using it here. What was put in Cloudflare stays there, for the user to take away. */
   disconnect() {
     this.kept = null
+    this.readAt.clear()
     this.m.store.drop(FILE)
     this.m.onChange()
   }
@@ -134,10 +147,20 @@ export class Inbox {
   /** The accounts an assistant is to hear from; none is how everyone starts. */
   assign(boss: string, ids: string[]) {
     if (!this.kept) throw new Error('Sambungkan Cloudflare dulu')
-    const reads = { ...this.kept.reads, [boss]: ids }
+    const { kept } = this, gone = (kept.reads[boss] ?? []).filter((id) => !ids.includes(id)), reads = { ...kept.reads, [boss]: ids }
     if (!ids.length) delete reads[boss]
-    this.kept.reads = reads
+    kept.reads = reads
+    for (const id of gone) {
+      // Let go is let go, also of what was still being waited for.
+      if (kept.asked[id]) kept.asked[id] = kept.asked[id].filter((a) => a.by !== boss)
+      // Chosen again later, it starts from what is there by then, and not from where this ended.
+      if (!this.readers(id).length) { delete kept.seen[id]; this.readAt.delete(id) }
+      kept.drops = [...(kept.drops ?? []), { reader: boss, account: id }].slice(-500)
+    }
+    // An inbox that cannot be told now gets it later, and that must not take away what is chosen by then.
+    if (!this.line.up || this.line.version < 2) kept.drops = kept.drops?.filter((d) => d.reader !== boss || !ids.includes(d.account))
     this.save()
+    void this.report()
     if (ids.length) this.onAssign(boss)
   }
 
@@ -163,8 +186,10 @@ export class Inbox {
   }
   linked(boss: string) { const its = this.kept?.keys[boss]; if (its) { its.linked = true; this.save() } }
   /** Connected before there was a browser in the inbox, so it does not know of that yet. */
-  unaware(boss: string) { const its = this.kept?.keys[boss]; return !!its?.linked && !its.hands && this.line.up }
-  aware(boss: string) { const its = this.kept?.keys[boss]; if (its) { its.hands = true; this.save() } }
+  unaware(boss: string) { const its = this.kept?.keys[boss]; return !!its?.linked && this.line.up && (!its.hands || (its.version ?? 1) < Math.min(VERSION, this.line.version)) }
+  /** It knew of the tools already, as they were before. */
+  handy(boss: string) { return !!this.kept?.keys[boss]?.hands }
+  aware(boss: string) { const its = this.kept?.keys[boss]; if (its) { its.hands = true; its.version = this.line.version; this.save() } }
 
   /** Whether it still has to be told that it need not ask, or that it has to again. */
   mood(boss: string, free: boolean) { const its = this.kept?.keys[boss]; if (!its?.linked || !!its.free === free) return false; its.free = free; this.save(); return true }
@@ -176,7 +201,7 @@ export class Inbox {
     this.synced = true
   }
 
-  private async post(path: string, body: object) {
+  private async post(path: string, body: object, tries = 12) {
     const { url, push } = this.kept!
     // Right after it was set up, parts of Cloudflare still answer as before for a while.
     for (let i = 0; ; i++) {
@@ -184,16 +209,34 @@ export class Inbox {
         method: 'POST', headers: { authorization: `Bearer ${push}`, 'content-type': 'application/json' }, signal: AbortSignal.timeout(20_000), body: JSON.stringify(body),
       }).catch(() => null)
       if (got?.ok) return
-      if (i >= 11 || got?.status === 400) throw new Error(got ? `kotak balasan menolak (${got.status})` : 'kotak balasan tidak bisa dihubungi, dicoba lagi')
+      if (i >= tries - 1 || got?.status === 400) throw new Fault('INBOX_UNREACHABLE', got ? `kotak balasan menolak (${got.status})` : 'kotak balasan tidak bisa dihubungi, dicoba lagi')
       await sleep(5000)
     }
   }
 
+  private reporting = false
+  /** Passes on which accounts are out of reach now and how messages are doing. Tried again until it is through. */
+  private async report() {
+    if (this.reporting || !this.kept || !this.line.up || this.line.version < 2) return
+    this.reporting = true
+    try {
+      for (let next; (next = this.kept?.drops?.[0]);) { await this.post('/drop', next, 1); this.kept!.drops = this.kept!.drops!.filter((d) => d !== next); this.save() }
+      const news = this.mail.news().filter((l) => this.kept?.keys[l.by])
+      if (news.length) try {
+        await this.sync()
+        await this.post('/status', { list: news.map((l) => ({ ...l, account: this.m.store.account(l.account)?.name ?? '?' })) }, 1)
+      } catch (e) { this.mail.back(news); throw e }
+    } catch { /* at the next round */ } finally { this.reporting = false }
+  }
+
+  /** It never got there, so there is no answer to look for. */
+  unasked(letter: string) { for (const [id, list] of Object.entries(this.kept?.asked ?? {})) if (list.some((a) => a.id === letter)) { this.kept!.asked[id] = list.filter((a) => a.id !== letter); this.save() } }
+
   /** An assistant is about to say this to an account. */
-  asks(boss: string, ids: string[], text: string) {
+  asks(boss: string, ids: string[], text: string, letter?: string) {
     const { kept } = this, its = ids.filter((id) => kept?.keys[boss]?.linked || kept?.reads[boss]?.includes(id))
     if (!kept || !its.length) return
-    for (const id of its) kept.asked[id] = [...(kept.asked[id] ?? []), { by: boss, ask: askMark(text), at: Date.now() }].slice(-30)
+    for (const id of its) kept.asked[id] = [...(kept.asked[id] ?? []), { by: boss, ask: askMark(text), at: Date.now(), ...(letter ? { id: letter } : {}) }].slice(-30)
     this.save()
   }
 
@@ -204,7 +247,7 @@ export class Inbox {
   /** Never looked at, or something was said to it and its answer may be there by now. */
   private hurry(id: string) {
     const used = this.m.usedAt.get(id) ?? 0
-    return !this.kept?.seen[id] || this.owed(id, HURRY_MS).length > 0 || (used > (this.readAt.get(id) ?? 0) && Date.now() - used < HURRY_MS)
+    return !this.kept?.seen[id] || this.owed(id, HURRY_MS).length > 0 || this.mail.awaited(id, HURRY_MS) || (used > (this.readAt.get(id) ?? 0) && Date.now() - used < HURRY_MS)
   }
 
   /** What was asked of an account lately and has no answer in the inbox yet. */
@@ -216,7 +259,7 @@ export class Inbox {
    */
   private follow() {
     const { m } = this
-    if (!m.watching) return
+    if (m.ending) return
     for (const id of new Set([...Object.values(this.kept?.reads ?? {}).flat(), ...Object.keys(this.kept?.asked ?? {}).filter((id) => this.readers(id).length)])) {
       const live = m.live.get(id)
       if (live?.phase !== 'awake' || this.following.has(id) || m.store.account(id)?.login !== 'in') continue
@@ -227,7 +270,7 @@ export class Inbox {
 
   private async watch(id: string, live: Live) {
     const { m } = this, look = this.reading(id, live)
-    while (m.watching && this.readers(id).length && m.live.get(id) === live && live.phase === 'awake' && m.store.account(id)?.login === 'in' && m.chrome.targets.has(live.tab)) {
+    while (!m.ending && this.readers(id).length && m.live.get(id) === live && live.phase === 'awake' && m.store.account(id)?.login === 'in' && m.chrome.targets.has(live.tab)) {
       await look()
       await sleep(this.owed(id, HURRY_MS).length ? 700 : 2000)
     }
@@ -273,7 +316,12 @@ export class Inbox {
     if (newest.key !== eye.last) { eye.last = newest.key; eye.stable = eye.quiet = now }
     const waited = this.owed(id, HURRY_MS).length > 0, probe = waited ? await m.chrome.run<Probe>(live.tab, SCRIPTS.probe).catch(() => null) : null
     const settled = probe && !probe.busy ? SOON_MS : SETTLED_MS
-    if (live.waiting || (probe ? probe.busy : live.busy)) eye.quiet = now
+    if (live.waiting || (probe ? probe.busy : live.busy)) {
+      eye.quiet = now
+      // Whoever waits for it can see that it is being worked on, and at what.
+      const on = page.messages.findLast((x) => x.role === 'user')?.text, says = page.messages.at(-1), its = on === undefined ? undefined : this.kept.asked[id]?.findLast((a) => a.id && !a.got && a.ask === askMark(on))
+      if (its) this.mail.alive(its.id!, live.waiting ? 'Menunggu izin' : says?.role === 'muse' ? says.text.replace(/\s+/g, ' ').slice(-120) : '')
+    }
     // A page that was just loaded fills up bit by bit, and half of it would look like another conversation.
     if (!eye.ready && now - eye.stable < settled) return true
     eye.ready = true
@@ -298,13 +346,23 @@ export class Inbox {
     }
     for (const said of fresh) {
       const its = (this.kept?.asked[id] ?? []).filter((a) => a.ask === said.ask), to = this.readers(id).filter((boss) => this.chosen(boss, id) || its.some((a) => a.by === boss))
+      // The same words may have been sent before: this answers the first that has no answer yet, or goes on with the last.
+      const which = (boss: string) => { const own = its.filter((a) => a.by === boss); return own.find((a) => !a.got) ?? own.at(-1) }, late = (a: Asked) => !!a.got && Date.now() - (a.since ?? 0) > PARTS_MS
       if (!to.length) continue
+      // What it said before it was taken away goes first, or this would go with it.
+      if (this.kept.drops?.length && this.line.up && this.line.version >= 2) { void this.report(); return true }
       await this.sync()
-      await this.post('/in', { id: `${id}:${said.key}`, account: m.store.account(id)?.name, asked: said.asked, text: said.text, at: Date.now(), to, mine: to.filter((boss) => its.some((a) => a.by === boss)) })
-      for (const a of its) a.got = true
+      await this.post('/in', { id: `${id}:${said.key}`, account: m.store.account(id)?.name, asked: said.asked, text: said.text, at: Date.now(), to, mine: to.filter((boss) => { const a = which(boss); return !!a && !late(a) }),
+        refs: Object.fromEntries(to.flatMap((boss) => { const ref = which(boss)?.id; return ref ? [[boss, ref]] : [] })), files: said.files.map((f) => f.slice(0, 100)).slice(0, 50) })
+      for (const boss of to) {
+        const a = which(boss)
+        if (!a) continue
+        if (a.id) this.mail.answered(a.id, said.text.length, said.files)
+        if (!a.got) { a.got = true; a.since = Date.now() }
+      }
     }
     if (over) eye.worked = false
-    if (!this.kept) return false
+    if (!this.kept || !this.readers(id).length) return false
     this.kept.seen[id] = { url: page.url, key: last.key, ask: last.ask, length: last.text.length }
     this.save()
     return more

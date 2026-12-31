@@ -6,7 +6,8 @@ import type { Account, SendState } from './types.ts'
 type Answer = Signal & { ok?: boolean; clicked?: boolean; reason?: string; state?: string; before?: object }
 export type Outcome = { state: SendState; reason?: string }
 export type Upload = { name: string; type: string; data: string }
-export type Message = { role: 'user' | 'muse'; text: string }
+/** `files`: the names of those that came with it, which are at the end of the text too. */
+export type Message = { role: 'user' | 'muse'; text: string; files?: string[] }
 type Reading = { frozen: boolean; url: string; title: string; matches: number; reply: string; messages: Message[] }
 
 const REASONS: Record<string, string> = {
@@ -18,6 +19,9 @@ const REPLY_MS = 15 * 60_000
 
 const act = (m: Manager, live: Live) => (name: string, args: object = {}) => m.chrome.run<Answer>(live.tab, SCRIPTS.broadcast, name, args).catch(() => null)
 export const read = (m: Manager, live: Live, needle: string) => m.chrome.run<Reading>(live.tab, SCRIPTS.chat, needle).catch(() => null)
+
+/** Out of sight Chrome may stop drawing a page, and then Muse stops as well: a message pressed away would never leave. */
+async function lively(m: Manager, live: Live) { if (!live.viewed && (await read(m, live, ''))?.frozen) await m.stir(live.tab) }
 
 /** Waits for the chat box and gives the page's address, or says why there is none. */
 async function ready(m: Manager, live: Live, cancelled: () => boolean): Promise<{ url: string } | Outcome> {
@@ -40,6 +44,7 @@ async function type(m: Manager, live: Live, text: string, cancelled: () => boole
   const step = act(m, live)
   for (let i = 0; i < 8; i++) {
     if (cancelled()) return { state: 'cancelled' }
+    await lively(m, live)
     if ((await step('insert', { text }))?.ok) {
       await sleep(450)
       if ((await step('check', { text }))?.ok) return null
@@ -85,6 +90,7 @@ export async function reachedMuse(m: Manager, live: Live, text: string, among = 
   let last = '', same = 0
   for (let i = 0; i < 60 && m.chrome.targets.has(live.tab); i++) {
     await sleep(1000)
+    await lively(m, live)
     const chat = await read(m, live, ''), now = JSON.stringify(chat?.messages ?? [])
     if (chat?.messages.slice(-6).some((x) => x.role === 'user' && (flat(x.text) === flat(text) || (among && x.text.replace(/\s+/g, ' ').includes(flat(text)))))) return true
     same = chat && now === last ? same + 1 : 0
@@ -99,6 +105,7 @@ export async function reachedMuse(m: Manager, live: Live, text: string, among = 
 async function confirmed(m: Manager, live: Live, needle: string, cancelled: () => boolean): Promise<boolean | null> {
   for (let i = 0; i < 25 && !cancelled(); i += 0.5) {
     await sleep(500)
+    if (i % 2 === 0) await lively(m, live)
     const probe = await m.chrome.run<Probe>(live.tab, SCRIPTS.probe).catch(() => null)
     if (probe?.lost) return false
     if ((await read(m, live, needle.slice(0, 70)))?.reply) return true
@@ -111,11 +118,12 @@ async function confirmed(m: Manager, live: Live, needle: string, cancelled: () =
 export async function deliver(m: Manager, live: Live, text: string, cancelled: () => boolean, files: Upload[] = []): Promise<Outcome> {
   for (let i = 0; ; i++) {
     const got = await send(m, live, text, cancelled, files)
-    if (got.state !== 'sent') return got
-    const sure = await confirmed(m, live, text.split('\n')[0], cancelled)
+    if (got.state !== 'sent' && got.state !== 'unsure') return got
+    const sure = got.state === 'sent' ? await confirmed(m, live, text.split('\n')[0], cancelled) : null
     if (sure) return got
+    // What Muse has when it is asked anew settles it either way.
     const there = await reachedMuse(m, live, text, files.length > 0)
-    if (there) return got
+    if (there) return { state: 'sent' }
     // It never said that it was lost, so sending it again could make two of it.
     if (sure === null) return { state: 'unsure', reason: 'Tidak ada tanda Muse menerima pesannya. Lihat dulu di akunnya sebelum mengulang' }
     if (there === null || i >= 2) return { state: 'failed', reason: 'Pesan tidak sampai ke Muse, mungkin karena internet lambat' }
@@ -142,6 +150,7 @@ export async function send(m: Manager, live: Live, text: string, cancelled: () =
   let presses = 0, pressedAt = 0, left = false, why = 'notready'
   for (let i = 0; i < (files.length ? 60 : 18) && !left; i++) {
     await sleep(i ? 1200 : 500)
+    await lively(m, live)
     if (cancelled() && !presses) return { state: 'cancelled' }
     const allow = presses === 0 || (presses < 2 && Date.now() - pressedAt >= 7000)
     const reply = await step('send', { needle, allowClick: allow, clickedBefore: presses > 0, alternate: false, files: attached })
@@ -153,11 +162,13 @@ export async function send(m: Manager, live: Live, text: string, cancelled: () =
 
   const proof = new Proof()
   const since = Date.now()
-  let other = false
+  let other = false, seen: Signal | null = null
   for (let i = 0; i < 35; i++) {
     await sleep(900)
+    await lively(m, live)
     const signal = await step('verify', { needle })
     if (!signal) continue
+    seen = signal
     if (proof.add(signal, start.url)) return { state: 'sent' }
     if (!other && Date.now() - since > 7000 && !signal.found && signal.composerHasText && !signal.isLogin) {
       other = true
@@ -165,6 +176,7 @@ export async function send(m: Manager, live: Live, text: string, cancelled: () =
       await step('send', { needle, allowClick: true, clickedBefore: true, alternate: true, files: attached })
     }
   }
+  if (seen) console.log('kirim tanpa bukti:', JSON.stringify({ why, presses, found: seen.found, box: seen.composerPresent, clear: seen.composerClear, length: (seen as Answer & { length?: number }).length, wanted: needle.length, gone: seen.composerTextGone, button: seen.sendState, moved: seen.url !== start.url }))
   return { state: 'unsure', reason: 'Tidak ada bukti terkirim. Cek di akunnya sebelum mengulang' }
 }
 

@@ -1,4 +1,5 @@
-// An assistant uses the browser through its connector: `node test/hands.mjs FOLDER`, where Wrangler is installed in FOLDER.
+// An assistant uses the browser through its connector: `node test/hands.mjs FOLDER 1`, where Wrangler is installed in FOLDER.
+// Part 1 is the browser and the orders, part 2 the messages between accounts and their files.
 // The inbox runs in Cloudflare's own local runtime, and nothing of the steps may show in the assistant's chat.
 import assert from 'node:assert/strict'
 import { execSync, spawn } from 'node:child_process'
@@ -8,9 +9,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Chrome } from '../server/chrome.ts'
 
-const SITE = 7822, PORT = 7821, BOX = 7823, HOME = `http://localhost:${PORT}`, U = `http://127.0.0.1:${BOX}`
+const PART = process.argv[3] ?? '1', SITE = 7822 + PART * 10, PORT = 7821 + PART * 10, BOX = 7823 + PART * 10, HOME = `http://localhost:${PORT}`, U = `http://127.0.0.1:${BOX}`
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const sent = []
+// What the mock Muse says to "panjang", and the file it hands over for "lampirkan"; "lambat" takes a while.
+const long = (n) => Array.from({ length: n }, (_, i) => `${i}. baris <b> "kutip" {a: ${i}} edit`).join('\n'), LONG = long(1000), FILE = '# Laporan\n' + long(1200)
 const site = createServer((req, res) => {
   res.setHeader('content-type', 'text/html; charset=utf-8')
   if (req.headers.host?.startsWith('contoh.test')) {
@@ -18,12 +21,22 @@ const site = createServer((req, res) => {
       : '<h1>Halaman satu</h1><label>Nama <input id=n oninput="k.innerText=\'Halo \'+n.value"></label><p id=k></p><a href=/dua>Lanjut</a><button onclick="f.click()">Unggah</button><input type=file id=f hidden onchange="k.innerText=\'dapat \'+f.files[0].name">')
   }
   const who = /(?:^|; )session_token=([^;]+)/.exec(req.headers.cookie ?? '')?.[1] ?? '-'
-  if (req.method === 'POST') { let b = ''; req.on('data', (d) => (b += d)).on('end', () => { sent.push({ who, ...JSON.parse(b) }); res.end() }); return }
+  if (req.method === 'POST') { let b = ''; req.on('data', (d) => (b += d)).on('end', () => { sent.push({ who, at: Date.now(), ...JSON.parse(b) }); res.end() }); return }
   res.end(`<title>Muse</title><button onclick="this.textContent='Setelan terbuka'">Setelan</button><main><div id=log></div><form><textarea placeholder="Message"></textarea><button type=submit aria-label=Send>Send</button></form></main><script>
 const add=(r,t)=>{const d=document.createElement('div');d.dataset.messageAuthorRole=r;d.style.padding='8px';d.innerText=t;log.append(d)}
+const long=${long},FILE='# Laporan\\n'+long(1200)
+const box=(h,p)=>{const d=document.createElement('div');d.innerHTML=h;p.append(d);return d}
+const card=()=>{const c=box('<div data-testid="hatch-chat-file-card-776f" style="width:300px;height:60px"><span title="hasil.md">hasil.md</span><button style="width:200px;height:30px">uji kiriman berkas</button></div>',log).firstChild
+c.querySelector('button').onclick=e=>{if(!e.isTrusted){box('<div data-testid=hatch-file-editor contenteditable=true style="position:fixed;inset:0;background:#fff">isi berkas</div>',document.body);document.forms[0].style.display='none'}}
+c.onclick=e=>{if(!e.isTrusted)return;const v=box('<div role=dialog style="position:fixed;inset:0;background:#fff"><button data-testid=hatch-file-editor-more-actions>...</button></div>',document.body).firstChild
+v.firstChild.onclick=()=>{const m=box('<button data-testid=hatch-file-editor-delete>Delete</button><button data-testid=hatch-file-editor-download>Download</button>',v);m.children[0].onclick=()=>document.title='TERHAPUS';m.children[1].onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([FILE]));a.download='hasil.md';a.click()}}}}
+const reply=t=>{if(t.includes('panjang'))add('assistant',long(1000));else if(t.includes('lampirkan')){add('assistant','Ini berkasnya');card()}else add('assistant','Siap')}
+const later=(t,at)=>{const ms=at+(t.includes('lambat')?15000:300)-Date.now();ms>0?setTimeout(()=>reply(t),ms):reply(t)}
 add('user','Lama');add('assistant','Jawaban lama')
-for(const t of ${JSON.stringify(sent.filter((s) => s.who === who).map((s) => s.text))}){add('user',t);add('assistant','Siap')}
-document.forms[0].onsubmit=e=>{e.preventDefault();const b=document.querySelector('textarea'),t=b.value;if(!t)return;fetch('/send',{method:'POST',body:JSON.stringify({text:t})});b.value='';add('user',t);setTimeout(()=>add('assistant','Siap'),300)}</script>`)
+// As Muse does it: the first box is only a picture of one, and what is in it goes when the real one comes.
+if(${JSON.stringify(who)}!=='Bos'){const b=document.querySelector('textarea');b.dataset.hatchComposerPrehydrationInput='true';b.dataset.palsu='1';setTimeout(()=>{const n=b.cloneNode();n.value='';delete n.dataset.palsu;n.__reactProps$x={};b.replaceWith(n);document.querySelector('form button').remove();n.onkeydown=e=>{if(e.key==='Enter')document.forms[0].requestSubmit()}},3000)}
+for(const [t,at] of ${JSON.stringify(sent.filter((s) => s.who === who).map((s) => [s.text, s.at]))}){add('user',t);later(t,at)}
+document.forms[0].onsubmit=e=>{e.preventDefault();const b=document.querySelector('textarea'),t=b.value;if(!t||b.dataset.palsu)return;fetch('/send',{method:'POST',body:JSON.stringify({text:t})});b.value='';add('user',t);later(t,Date.now())}</script>`)
 }).listen(SITE, '127.0.0.1')
 
 const cloud = mkdtempSync(join(tmpdir(), 'mm-kotak-')), data = mkdtempSync(join(tmpdir(), 'mm-tangan-'))
@@ -62,6 +75,7 @@ try {
   await sleep(4000)
   const tab = [...chrome.targets.values()].find((t) => t.url.startsWith(`http://127.0.0.1:${SITE}`)).targetId
   const say = async (text) => { await chrome.page(tab, 'Runtime.evaluate', { expression: `document.querySelector('textarea').value=${JSON.stringify(text)};document.forms[0].requestSubmit()` }); await sleep(1500) }
+  if (PART === '1') {
   await say('buka contoh.test, isi namanya, lalu unggah catatan ke sana')
   const before = sent.length
   let p = await uses('buka http://contoh.test/')
@@ -88,16 +102,16 @@ try {
   assert.match(p.text, /^\[Muse akun Satu\]/)
   assert.match((await uses(`klik ${no(p.text, 'Setelan')}`)).text, /Setelan terbuka/)
   const orders = async (perintah) => (await rpc('tools/call', { name: 'akun', arguments: { perintah } })).result.content[0].text
-  assert.match(await orders('chat Satu | setelannya sudah dibuka'), /Terkirim ke Satu/)
+  assert.match(await orders('chat Satu | setelannya sudah dibuka'), /^\{"ok":true,"status":"sent","message_id":\{"Satu":"msg_/)
   await say('tanya kabar Dua')
   await uses('tab')
   await say('lanjut')
   assert.match(await orders('broadcast Dua + tidakada | kabar?'), /Berkas yang ada: "catatan\.txt"/)
-  assert.match(await orders('broadcast Dua | kabar?'), /^Terkirim ke Dua/)
+  assert.match(await orders('broadcast Dua | kabar?'), /^\{"ok":true,"status":"sent","message_id":\{"Dua":"msg_/)
   const reply = await until('balasan akun yang tidak dipilih masuk sendiri', async () => { const t = (await rpc('tools/call', { name: 'balasan_baru', arguments: { akun: 'Dua' } })).result.content[0].text; return /Siap/.test(t) && t }, 60)
   assert.match(reply, /Dua/)
   await say('sebutkan akun saya')
-  assert.match(await orders('daftar\nstatus Satu'), /daftar 2 akun[^]*Satu, /)
+  assert.match(await orders('daftar\nstatus Satu'), /daftar 2 akun[^]*"akun":"Satu","login"/)
   assert.match(await orders('lihat Satu'), /setelannya sudah dibuka/)
   assert.match(await orders('hapus Satu'), /harus diminta pengguna dulu/)
   await orders('hapus Satu')
@@ -110,12 +124,66 @@ try {
   await say('buka contoh.test/dua')
   p = await uses('buka http://contoh.test/dua')
   assert.doesNotMatch((await uses('klik Hapus akun')).text, /Tanyakan|menyangkut/)
-  assert.match(await orders('chat Satu | tanpa bertanya'), /Terkirim ke Satu/)
+  assert.match(await orders('chat Satu | tanpa bertanya'), /"ok":true/)
   console.log('ok  tanpa minta izin langsung dikerjakan')
   await sleep(3000)
   assert.equal(sent.filter((s) => s.text.includes('Jangan minta konfirmasi')).length, 1)
   assert.deepEqual(quiet, ['Bos: sekarang buka setelan di akun Satu', 'Satu: setelannya sudah dibuka', 'Bos: tanya kabar Dua', 'Bos: lanjut', 'Dua: kabar?', 'Bos: sebutkan akun saya'], 'tidak ada satu perintah pun di chat')
   console.log('ok  chatnya bersih')
+  } else {
+  await call('settings', { free: true })
+  // Messages by name: whole answers, no doubles, rooms that wait for each other, and files that come back.
+  const tool = async (name, args) => (await rpc('tools/call', { name, arguments: args })).result.content[0].text
+  const order = async (perintah, more = {}) => (await tool('akun', { perintah, ...more })).split('\n').map((l) => { try { return JSON.parse(l) } catch { return l } })
+  const wait = async (more) => { for (let i = 0; i < 4; i++) { const t = await tool('tunggu_balasan', more); if (t.startsWith('[')) return JSON.parse(t); console.log('    ' + t.slice(0, 200)) } throw new Error('tidak ada balasan') }
+  const [l] = await order('chat Dua | tulis yang panjang', { ruang: 'riset', kunci: 'k1' }), ref = l.message_id.Dua
+  assert.deepEqual((await order('chat Dua | tulis yang panjang', { ruang: 'riset', kunci: 'k1' }))[0].message_id, { Dua: ref })
+  assert.equal(sent.filter((s) => s.text === 'tulis yang panjang').length, 1)
+  console.log('ok  mengulang dengan kunci yang sama tidak mengirim dua kali')
+  let [m] = await wait({ id_pesan: ref, ruang: 'riset' }), whole = m.isi
+  while (m.berikutnya) { [m] = JSON.parse(await tool('baca_pesan', { id: m.id, mulai: m.berikutnya })); whole += m.isi }
+  assert.equal(whole, LONG); assert.equal(m.total, LONG.length)
+  console.log(`ok  jawaban ${LONG.length} huruf kembali persis sama`)
+  assert.match(await tool('status_pesan', { id_pesan: ref }), /"status":"replied"[^]*garis_waktu/)
+  const [a] = await order('chat Dua | kerjakan yang lambat', { ruang: 'riset' }), [b] = await order('chat Dua | ini dari ruang lain', { ruang: 'iklan' })
+  assert.equal(a.status, 'sent'); assert.equal(b.status, 'queued'); assert.match(b.detail, new RegExp(a.message_id.Dua))
+  assert.ok(!sent.some((s) => s.text === 'ini dari ruang lain'))
+  const [c] = await order('broadcast Dua | broadcast dari ruang ketiga', { ruang: 'gudang' })
+  assert.equal(c.status, 'queued')
+  const twice = (await order('chat Dua | kerjakan yang lambat', { ruang: 'riset' }))[0]
+  assert.equal(twice.error_code, 'DUPLICATE_ACTIVE'); assert.equal(twice.message_id.Dua, a.message_id.Dua)
+  const [now] = await order('status Dua')
+  assert.equal(now.tugas.filter((t) => t.status === 'queued').length, 2)
+  assert.equal((await wait({ id_pesan: a.message_id.Dua, ruang: 'riset' }))[0].isi, 'Siap')
+  assert.equal((await wait({ id_pesan: b.message_id.Dua, ruang: 'iklan' }))[0].id_pesan, b.message_id.Dua)
+  assert.equal((await wait({ id_pesan: c.message_id.Dua, ruang: 'gudang' }))[0].isi, 'Siap')
+  const [one, two] = ['kerjakan yang lambat', 'ini dari ruang lain'].map((t) => sent.findIndex((s) => s.text === t))
+  assert.ok(one >= 0 && two > one)
+  console.log('ok  dua ruang: yang kedua terlihat mengantre, lalu terkirim sendiri')
+  const [f] = await order('chat Dua | lampirkan hasilnya', { ruang: 'riset' }), [told] = await wait({ id_pesan: f.message_id.Dua, ruang: 'riset' })
+  assert.deepEqual(told.berkas, ['hasil.md'])
+  const [file] = await order('ambil Dua | hasil.md')
+  const { createHash } = await import('node:crypto')
+  assert.deepEqual([file.ok, file.sha256], [true, createHash('sha256').update(FILE).digest('hex')])
+  let text = '', head = { berikutnya: 0 }
+  while (head.berikutnya !== undefined) { const t = await tool('akun', { perintah: `teks hasil.md | ${head.berikutnya}` }), cut = t.indexOf('\n', t.indexOf('{"berkas"')); head = JSON.parse(t.slice(t.indexOf('{"berkas"'), cut)); text += t.slice(cut + 1) }
+  assert.equal(text, FILE)
+  assert.match(await tool('akun', { perintah: 'ambil Dua | tidakada.md' }), /\[FILE_NOT_FOUND\][^]*hasil\.md/)
+  assert.match(await tool('akun', { perintah: 'berkas' }).then(async (t) => (/hasil/.test(t) ? t : (await uses('berkas')).text)), /hasil\.md/)
+  console.log('ok  berkas dari akun lain kembali dengan hash yang sama, dan ada di daftar')
+  // The program goes and comes back in between: what came meanwhile is still there.
+  const [g] = await order('chat Dua | sebelum mati', { ruang: 'riset' })
+  await wait({ id_pesan: g.message_id.Dua, ruang: 'riset' })
+  assert.equal((await wait({ id_pesan: g.message_id.Dua, setelah: 0 }))[0].isi, 'Siap')
+  // Taken away and given back.
+  const read = async (to) => call('inbox/assign', { id: ids[0], ids: to })
+  await read([ids[1], ids[2]]); await until('akun yang ditambahkan langsung tersambung', async () => { const { inbox } = await state(); return inbox.reads[ids[0]].includes(ids[2]) && !inbox.fresh.includes(ids[2]) && inbox.read[ids[2]] })
+  await read([ids[1]]); await until('yang dilepas langsung tidak terbaca', async () => (await tool('cari_pesan', { akun: 'Dua' })).startsWith('Tidak'), 15)
+  await read([ids[1], ids[2]])
+  const [h] = await order('chat Dua | sesudah disambung lagi', { ruang: 'riset' })
+  await wait({ id_pesan: h.message_id.Dua }); assert.match(await tool('cari_pesan', { akun: 'Dua' }), /sesudah|Siap/)
+  console.log('ok  disambung lagi, langsung terbaca lagi')
+  }
 } catch (e) { failed = true; console.error('GAGAL', e, sent.map((s) => [s.who, s.text.slice(0, 90)])) }
 await call('quit').catch(() => {})
 await sleep(2500)

@@ -32,6 +32,7 @@
     {#each days as d (d.day)}<h2>{d.day}</h2>
       <ol>{#each d.rows as e (e.at + e.text + e.account)}<li><time>{clock.format(e.at)}</time><i class={e.kind === 'cookie' ? 'login' : e.kind}></i>
         <div><p><b>{e.account ? names.get(e.account)?.name ?? 'Akun terhapus' : 'Program'}</b> <span class={{ bad: e.kind === 'error' }}>{e.text}</span>{#if e.times > 1}<span class="soft"> {e.times} kali</span>{/if}</p>
+          {#if e.file}<button class="open" onclick={() => ask('download/show', { at: e.at })}>Tampilkan di folder</button>{/if}
           {#if e.detail}<details><summary>{e.detail}</summary></details>{/if}</div></li>{/each}</ol>
     {:else}<p class="soft">Belum ada catatan.</p>{/each}
   </div>
@@ -44,6 +45,7 @@
   h2 { margin: 26px 0 10px } h2:first-child { margin-top: 4px }
   ol { list-style: none; margin: 0; padding: 0 } li { position: relative; display: grid; grid-template-columns: 44px 9px minmax(0, 1fr); gap: 14px; padding-bottom: 14px }
   li:not(:last-child)::before { content: ''; position: absolute; left: 62px; top: 14px; bottom: -7px; width: 1px; background: var(--line) }
+  .open { margin-top: 6px }
   time { color: var(--soft); font-size: 13px; line-height: 20px } li > i { position: relative; margin-top: 6px } b { font-weight: 600 } .bad { color: var(--bad) }
   summary { list-style: none; cursor: pointer; color: var(--soft); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap } details[open] summary { white-space: pre-line; overflow-wrap: anywhere }
   @media (max-width: 760px) { section { grid-template-columns: minmax(0, 1fr); gap: 20px } aside { position: static } aside div { display: flex; flex-wrap: wrap } }

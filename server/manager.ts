@@ -1,10 +1,11 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
-import { freemem, homedir } from 'node:os'
+import { freemem } from 'node:os'
 import { join } from 'node:path'
 import { Approver } from './approve.ts'
 import { HANDED, sleep, type Chrome, type Target } from './chrome.ts'
+import { DOWNLOADS } from './downloads.ts'
 import { dropStale, fromChrome, inSite, toChrome, type ChromeCookie } from './cookies.ts'
 import { parseProxy, proxyLabel, Relays } from './proxy.ts'
 import { LOOK_MS, lookersAllowed, nextToLook, RESTS, SETTLE_MS, slots, STAY_MS, teamKey } from './rules.ts'
@@ -18,7 +19,7 @@ const TICK_MS = 3000
 const COLORS = ['#2f6fde', '#c2410c', '#0f8a6a', '#a21caf', '#b7791f', '#475569', '#be123c', '#4d7c0f', '#0e7490']
 
 const script = (name: string) => readFileSync(new URL(`./page/${name}.js`, import.meta.url), 'utf8').replace(/^(\s*\/\/[^\n]*\n)+/, '').trim()
-export const SCRIPTS = { approve: script('approve'), broadcast: script('broadcast'), chat: script('chat'), usage: script('usage_nav'), probe: script('probe'), still: script('still'), popup: script('popup'), video: script('video'), film: script('film'), quiet: script('quiet'), look: script('look'), link: script('link') }
+export const SCRIPTS = { approve: script('approve'), broadcast: script('broadcast'), chat: script('chat'), usage: script('usage_nav'), probe: script('probe'), still: script('still'), popup: script('popup'), video: script('video'), film: script('film'), quiet: script('quiet'), look: script('look'), link: script('link'), file: script('file') }
 const fingerprint = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 16)
 
 export type Probe = { state: 'composer' | 'login' | 'blocked' | 'unknown'; draft: boolean; busy: boolean; url: string; lost?: 'text' | 'files' }
@@ -76,6 +77,8 @@ export class Manager {
   /** Accounts loaded without a window right now. */
   readonly ghosts = new Map<string, Live>()
   watching = false
+  /** The program is on its way out. */
+  ending = false
   private looks = new Map<string, { at: number; hot: boolean; failed: boolean }>()
   private lookers = 0
   private lookSeconds = 15
@@ -83,7 +86,7 @@ export class Manager {
   private guardIdle = 0
   private opening = new Set<string>()
   /** Reads the answers of some accounts while they are looked at anyway. `hurry`: an answer is being waited for. */
-  reader: { wants: (id: string) => boolean; hurry: (id: string) => boolean; open: (id: string, live: Live) => () => Promise<boolean> } | null = null
+  reader: { any: () => boolean; wants: (id: string) => boolean; hurry: (id: string) => boolean; open: (id: string, live: Live) => () => Promise<boolean> } | null = null
   /** A page of an account opened another one. */
   onPopup: (id: string, tab: string) => void = () => {}
   /** The last message of an account that is open did not reach Muse. */
@@ -147,8 +150,9 @@ export class Manager {
     const count = this.store.accounts.length
     const account: Account = {
       id: 'a' + randomBytes(4).toString('hex'), name: name?.trim().slice(0, 40) || `Akun ${n}`,
-      color: COLORS[count % COLORS.length], autoApprove: false, createdAt: Date.now(), login: 'unknown',
+      color: COLORS[count % COLORS.length], autoApprove: this.store.settings.approveNew, createdAt: Date.now(), login: 'unknown',
     }
+    if (account.autoApprove) this.watching = true
     this.store.accounts.push(account)
     this.store.save()
     this.onChange()
@@ -534,6 +538,12 @@ export class Manager {
     return account.lastUrl ?? this.muse
   }
 
+  /** The account a page belongs to, also one in the small window of an assistant. */
+  ownerOf(tab: string): string | undefined {
+    const context = this.chrome.targets.get(tab)?.browserContextId
+    return context ? [...this.live, ...this.ghosts, ...this.minis].find(([, l]) => l.context === context)?.[0] : undefined
+  }
+
   close(id: string): Promise<void> {
     return this.lock(id, async () => {
       const live = this.live.get(id)
@@ -695,7 +705,7 @@ export class Manager {
    * account's own window can see it.
    */
   /** Accounts in a small window of an assistant. */
-  private minis = new Set<string>()
+  private minis = new Map<string, Live>()
   async openMini(account: Account, spot?: { left: number; top: number; width: number; height: number }): Promise<Live> {
     const { chrome } = this, live = await this.summon(account), empty = live.tab
     const { left, top, width, height } = spot ?? await chrome.page(empty, 'Runtime.evaluate', { expression: '({left:screen.availWidth-430,top:screen.availHeight-650,width:410,height:630})', returnByValue: true }).then((r) => r.result.value)
@@ -706,6 +716,7 @@ export class Manager {
     const tab = find()
     if (!tab) { await this.release(account, live); throw new Error('Jendela asisten tidak muncul') }
     live.tab = tab
+    chrome.answers.add(tab)
     await chrome.floatWindow(tab)
     await chrome.page(tab, 'Emulation.setFocusEmulationEnabled', { enabled: true })
     await this.setClock(account.id, tab)
@@ -715,7 +726,7 @@ export class Manager {
     await chrome.page(tab, 'Page.navigate', { url: this.muse })
     await chrome.send('Browser.setWindowBounds', { windowId: (await chrome.send('Browser.getWindowForTarget', { targetId: tab })).windowId, bounds: { left, top, width, height } }).catch(() => {})
     await chrome.closePage(empty)
-    this.minis.add(account.id)
+    this.minis.set(account.id, live)
     return live
   }
   rememberMini(account: Account, live: Live) { return this.remember(account.id, live).catch(() => {}) }
@@ -737,7 +748,7 @@ export class Manager {
     try {
       live.tab = await this.page(account.id, live, 'about:blank')
       live.emulated = true
-      await there.send('Browser.setDownloadBehavior', { behavior: 'allow', browserContextId, downloadPath: join(homedir(), 'Downloads') }).catch(() => {})
+      await there.send('Browser.setDownloadBehavior', { behavior: 'allow', browserContextId, downloadPath: DOWNLOADS, eventsEnabled: true }).catch(() => {})
       for (const c of before) await chrome.page(live.tab, 'Network.setCookies', { cookies: [toChrome(c)] }).catch(() => {})
       return live
     } catch (e) {
@@ -955,7 +966,7 @@ export class Manager {
   private behindAt = 0
   private restGuard() {
     const tab = this.guardTab()
-    const behind = this.ghosts.size > 0 || this.lookers > 0 || this.measuring.size > 0 || (this.watching && this.watched().length > 0)
+    const behind = this.ghosts.size > 0 || this.lookers > 0 || this.measuring.size > 0 || this.watched().length > 0
     if (behind) this.behindAt = Date.now()
     else if (Date.now() - this.behindAt > Number(process.env.MM_IDLE ?? 180_000) && this.behindAt) { this.behindAt = 0; void this.chrome.endBehind() }
     const needed = [...this.ghosts.values(), ...this.live.values()].some((l) => l.space && !l.host)
@@ -963,7 +974,7 @@ export class Manager {
     if (tab && this.guardIdle > 10) void this.chrome.send('Target.closeTarget', { targetId: tab }).catch(() => {})
   }
 
-  private watched() { return this.store.accounts.filter((a) => (a.autoApprove || this.reader?.wants(a.id)) && a.login !== 'out' && a.login !== 'blocked' && !this.live.has(a.id) && !this.minis.has(a.id)) }
+  private watched() { return this.store.accounts.filter((a) => ((a.autoApprove && this.watching) || this.reader?.wants(a.id)) && a.login !== 'out' && a.login !== 'blocked' && !this.live.has(a.id) && !this.minis.has(a.id)) }
 
   watchInfo() {
     const all = this.watched(), count = all.filter((a) => a.autoApprove).length
@@ -976,7 +987,8 @@ export class Manager {
   handsOn = 0
   private lastQuiet = 0
   private watchNext() {
-    if (!this.watching) return
+    // Answers are read also while nothing is approved: one has nothing to do with the other.
+    if (this.ending || (!this.watching && !this.reader?.any())) return
     // Opening accounts is heavy: it waits for a pause while someone scrolls or types in the panel, though not for long.
     if (Date.now() - this.handsOn > 5000) this.lastQuiet = Date.now()
     else if (Date.now() - this.lastQuiet < 60_000) return
@@ -1014,7 +1026,7 @@ export class Manager {
       const from = Date.now()
       const read = this.reader?.wants(id) ? this.reader.open(id, live) : null
       let chatAt = 0, hot = false
-      while (!live.leave && (account.autoApprove || read)) {
+      while (!live.leave && !this.ending && (account.autoApprove || read)) {
         let more = false
         await sleep(2500)
         const probe = await this.chrome.run<Probe>(live.tab, SCRIPTS.probe).catch(() => null)
@@ -1041,7 +1053,7 @@ export class Manager {
   private approvals(id: string, account: Account, live: Live) {
     return {
       run: (step: string, args: object) => this.chrome.run(live.tab, SCRIPTS.approve, step, { ...args, origin: new URL(this.muse).origin }),
-      active: () => account.autoApprove && (live.hidden || !live.held),
+      active: () => account.autoApprove && (live.hidden ? this.watching : !live.held),
       note: (text: string, detail: string) => { this.store.note({ account: id, kind: 'approve', text, detail }); this.onChange() },
     }
   }

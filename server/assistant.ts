@@ -1,19 +1,22 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { compose, deliver, handoffText, lostText, reachedMuse, readChat, send, type Message, type Upload } from './chat.ts'
+import { compose, deliver, handoffText, lostText, reachedMuse, readChat, send, type Message, type Outcome, type Upload } from './chat.ts'
 import { sleep } from './chrome.ts'
+import { codeOf, Fault } from './fault.ts'
 import type { Files } from './files.ts'
 import { Hands, STEPS, type Step } from './hands.ts'
-import type { Reply } from './line.ts'
+import type { Asking, Reply } from './line.ts'
+import type { Mail } from './mail.ts'
+import type { Parcels } from './parcel.ts'
 import type { Inbox } from './inbox.ts'
 import { SCRIPTS, type Live, type Manager, type Probe } from './manager.ts'
 import { teamKey } from './rules.ts'
 import type { Tasks } from './tasks.ts'
-import type { Account, Assistant } from './types.ts'
+import type { Account, Assistant, Letter } from './types.ts'
 import { address, isLocal, type Web } from './web.ts'
 
-const cut = (text: string, max: number) => (text.length > max ? text.slice(0, max) + ' (dipotong)' : text)
+const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)} (dipotong, ${max} dari ${text.length} huruf)` : text)
 
-const VERBS = ['chat', 'broadcast', 'kelompok', 'daftar', 'bantuan', 'lihat', 'buka', 'tutup', 'tambah', 'status', 'kuota', 'approve', 'nama', 'label', 'sematkan', 'proxy', 'lanjutkan', 'hapus', 'pulihkan', 'aktivitas', 'browser', 'tab', 'layar', ...STEPS, 'unggah', 'berkas', 'halaman', 'batal'] as const
+const VERBS = ['chat', 'broadcast', 'kelompok', 'daftar', 'bantuan', 'lihat', 'buka', 'tutup', 'tambah', 'status', 'kuota', 'approve', 'nama', 'label', 'sematkan', 'proxy', 'lanjutkan', 'hapus', 'pulihkan', 'aktivitas', 'browser', 'tab', 'layar', ...STEPS, 'unggah', 'berkas', 'halaman', 'ambil', 'teks', 'terima', 'batal'] as const
 type Verb = (typeof VERBS)[number]
 /** `unknown` holds a word that is no order, so that it can be said instead of leaving Muse waiting. */
 export type Command = { verb: Verb | 'unknown'; who: string; text: string }
@@ -22,13 +25,15 @@ const ALIASES: Record<string, Verb> = { upload: 'unggah', lampirkan: 'unggah', f
 /** What is done on a page, one after the other, with one look at the end. */
 const PAGED = new Set<string>(['browser', 'tab', 'layar', ...STEPS, 'unggah', 'berkas', 'halaman'])
 const ORDER = /MM>\s*([a-z]+)\b[ \t]*([^\n]*?)(?=\s*MM>|\n|$)/gi
+/** An address that came along is no part of a name; the next order would not find the account under it. */
+export const shortName = (name: string) => name.replace(/[<(]?[^\s<>()|]+@[^\s<>()|]+\.[^\s<>()|]+[>)]?/g, ' ').replace(/\s+/g, ' ').trim()
 /** The orders in an answer. Each is on a line of its own, but a page may run lines of one paragraph together. */
 export function commands(answer: string): Command[] {
   return [...answer.matchAll(ORDER)].flatMap(({ index, 1: word, 2: rest }): Command[] => {
     const said = word.toLowerCase(), verb = VERBS.find((v) => v === said) ?? ALIASES[said]
     // In the middle of a sentence it is only being talked about.
     if (!verb) return index === 0 || answer[index - 1] === '\n' ? [{ verb: 'unknown', who: said, text: '' }] : []
-    const [who, ...text] = rest.split('|')
+    const [who, ...text] = (verb === 'tambah' ? shortName(rest) : rest).split('|')
     if (said === 'enter') return [{ verb, who: 'Enter', text: '' }]
     // Addresses may well have an @ in them.
     return [{ verb, who: who.trim().replace(verb === 'browser' || verb === 'tab' ? /[.`"]+$/ : /@|[.`"]+$/g, ''), text: text.join('|').trim() }]
@@ -155,7 +160,7 @@ export const allowed = (order: Command, messages: Message[]) => {
 /** The same for orders that come through the connector. To accounts the user named, what was found may be passed on. */
 export function mayStill(order: Command, read: '' | 'page' | 'account', words: string): boolean {
   if (!read || order.verb === 'batal' || order.verb === 'daftar' || order.verb === 'bantuan') return true
-  if (read === 'account') return ['chat', 'broadcast', 'buka', 'lihat', 'status', 'kuota', 'aktivitas'].includes(order.verb)
+  if (read === 'account') return ['chat', 'broadcast', 'buka', 'lihat', 'status', 'kuota', 'aktivitas', 'ambil', 'teks', 'terima'].includes(order.verb)
   const said = ` ${words.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ')} `, names = order.who.split(/\s+\+\s*/)[0].toLowerCase().split(/\s*,\s*/)
   return ['chat', 'broadcast'].includes(order.verb) && names.every((n) => { const name = n.replace(/[^\p{L}\p{N}]+/gu, ' ').trim(); return !!name && !/^(semua|all)$/.test(name) && said.includes(` ${name} `) })
 }
@@ -217,7 +222,10 @@ MM> chat AKUN | pesan satu baris
 MM> broadcast AKUN | pesan satu baris
 MM> broadcast AKUN + nama berkas | pesan satu baris (berkas dari halaman Broadcast; "terakhir" untuk yang terbaru)
 MM> daftar (nama akun dan kelompok)
-MM> lihat AKUN (isi chat terakhirnya)
+MM> lihat AKUN (isi chat terakhirnya), atau MM> lihat AKUN | 8 (jumlah pesan), atau MM> lihat AKUN | 1 mulai 1200 (lanjutan satu pesan yang dipotong)
+MM> ambil AKUN | nama berkas (berkas yang dilampirkan akun itu, atau "terakhir"; masuk ke daftar berkas)
+MM> teks NAMA BERKAS | mulai (isi berkas teks, per bagian)
+MM> terima NAMA BERKAS (berkasnya dilampirkan ke chatmu)
 MM> status AKUN
 MM> kuota AKUN
 MM> approve AKUN | nyala atau mati
@@ -252,6 +260,7 @@ const CAREFUL = 'Mulai sekarang tanyakan dulu ke saya sebelum hal yang tidak bis
 /** Orders written in its chat fill that, and are read again with everything said later. */
 const DIRECT = `Mulai sekarang jangan menulis baris MM> lagi. Untuk semua urusan dengan program saya panggil alat di konektor ${CONNECTOR}: akun (chat, broadcast, lihat, daftar, dan lainnya) dan browser (situs web dan halaman Muse akun lain, bukan browser bawaanmu). Beberapa perintah boleh dalam satu panggilan. Langsung kerjakan seperti tugas biasa tanpa menuliskan langkahnya, lalu jawab hasilnya singkat. Baris MM> hanya cadangan kalau alatnya tidak bisa dipanggil.`
 
+const LETTERS = 'Tiap kiriman sekarang dijawab dengan message_id: ambil balasannya dengan tunggu_balasan dan id_pesan itu, jangan membuka chat akunnya untuk memastikan. Isi ruang dengan nama tetap untuk tiap chat atau tugasmu. Isi yang panjang datang per bagian (terpotong, berikutnya). Berkas dari akun lain diambil dengan perintah ambil.'
 /** Where an assistant is working: a tab of the browser, or the Muse page of an account. */
 type Spot = { tab: string } | { account: string }
 type Open = {
@@ -261,6 +270,10 @@ type Open = {
   words: string
   lost?: { text: string; times: number }
 }
+/** Where the answer to a call through the connector is put together. `bad`: something in it failed. */
+type Back = Asking & { notes: string[]; bad: boolean }
+/** What became of one message to one account. */
+type Went = { a: Account; l?: Letter; code?: string; why?: string }
 type Kept = { list: Omit<Assistant, 'open'>[]; taught: Record<string, number> }
 
 /**
@@ -274,6 +287,8 @@ export class Assistants {
   onSay: (text: string, bad: boolean) => void = () => {}
   web!: Web
   inbox!: Inbox
+  mail!: Mail
+  parcels!: Parcels
   private m: Manager
   private tasks: Tasks
   private files: Files
@@ -457,7 +472,9 @@ export class Assistants {
         const { free } = this.m.store.settings
         if (!this.inbox.unaware(id)) return this.inbox.mood(id, free) ? this.tell(open, RESULT + `aturan: ${free ? FREE : CAREFUL} Jawab "Oke" saja.`) : undefined
         this.inbox.mood(id, free)
+        const had = this.inbox.handy(id)
         this.inbox.aware(id)
+        if (had) return this.tell(open, RESULT + `tambahan: alat di konektor ${CONNECTOR} diperbarui, muat ulang daftarnya. ${LETTERS} Jawab "Oke" saja.`)
         return this.tell(open, RESULT + `tambahan: konektor ${CONNECTOR} sekarang punya alat baru, akun dan browser. Muat ulang daftar alatnya kalau belum terlihat. ${DIRECT}${this.m.store.settings.free ? ' ' + FREE : ''} Jawab "Oke" saja.`)
       }
       await this.link(open, wanted)
@@ -688,18 +705,20 @@ export class Assistants {
    * What an assistant asks for through its connector: the same steps under the same rules, but the answer goes back there and
    * nothing is written in its chat.
    */
-  async direct(id: string, said: string): Promise<Reply> {
+  async direct(id: string, said: string, more: Asking = { room: '', key: '' }): Promise<Reply> {
     const open = this.window(id)
     if (!open) throw new Error('Chat asisten ini belum terbuka di Multi Muse. Minta pengguna membukanya')
-    if (open.working) throw new Error('Masih mengerjakan langkah lain')
     const lines = said.split('\n').map((l) => l.trim().replace(/^MM>\s*/i, '').replace(/^buka\s+(?=\S+\.\S|https?:)/i, 'browser ')).filter(Boolean)
     const orders = commands(lines.map((l) => 'MM> ' + l).join('\n')), odd = orders.find((o) => o.verb === 'unknown')
     if (!orders.length || odd) throw new Error(odd ? `Perintah "${odd.who}" tidak ada` : 'Perintahnya kosong')
+    // Another room of the same assistant may be at it; that is mostly over soon.
+    for (const from = Date.now(); open.working; await sleep(200)) if (Date.now() - from > 30_000) throw new Fault('ASSISTANT_BUSY', 'Masih mengerjakan langkah dari ruang lain. Coba lagi sebentar')
     open.working = true
     try {
       const chat = await this.m.chrome.run<{ messages: Message[] }>(open.live.tab, SCRIPTS.chat, '').catch(() => null)
       if (chat) this.heard(open, chat.messages)
       const { words, stops } = open, notes: string[] = [], wrong: string[] = []
+      let failed = false
       // Once it has seen a page or what others wrote, what it wants may come from there and not from the user.
       const trusted = this.free || !open.read
       if (++open.calls > MOST) throw new Error(`Sudah ${MOST} kali untuk satu permintaan. Tanyakan ke pengguna apakah diteruskan`)
@@ -722,13 +741,16 @@ export class Assistants {
             if (note) notes.push(note)
           } else {
             if (!this.free && !mayStill(order, open.read, open.said)) throw new Error(`Perintah "${order.verb}" sesudah membaca ${open.read === 'page' ? 'halaman' : 'isi akun lain'} harus diminta pengguna dulu. Tanyakan`)
-            await this.told.run(notes, () => this.run(order, open, orders.length === 1))
-            if (order.verb === 'lihat' || order.verb === 'aktivitas') open.read ||= 'account'
+            const back: Back = { notes, room: more.room, key: more.key && orders.length > 1 ? `${more.key}#${i + 1}` : more.key, bad: false }
+            await this.told.run(back, () => this.run(order, open, orders.length === 1))
+            if (['lihat', 'aktivitas', 'teks'].includes(order.verb)) open.read ||= 'account'
+            // Said in full already, account by account.
+            if (back.bad) { failed = true; break }
           }
-        } catch (e) { wrong.push((e as Error).message); break }
+        } catch (e) { wrong.push(`[${codeOf(e)}] ${(e as Error).message}`); break }
       }
-      if (wrong.length) open.fails.set(same, (open.fails.get(same) ?? 0) + 1)
-      if (!paged) return { text: [...notes, ...wrong.map((w) => 'Gagal: ' + w)].join('\n') || 'Selesai' }
+      if (wrong.length || failed) open.fails.set(same, (open.fails.get(same) ?? 0) + 1)
+      if (!paged) return { text: [...notes, ...wrong.map((w) => 'Gagal ' + w)].join('\n') || 'Selesai' }
       const { head, body, image } = await this.sight(open, wrong, picture), all = [...notes, ...wrong]
       // Every call costs it a turn of thinking, which takes far longer than the steps themselves.
       const hint = open.read === 'page' ? '' : 'Klik juga bisa memakai nama tombolnya (klik Settings), jadi kirim seluruh jalur yang sudah kamu tahu dalam SATU panggilan, satu langkah per baris. '
@@ -737,7 +759,7 @@ export class Assistants {
     } finally { open.working = false }
   }
   /** Where what is said about an order goes while it is one from the connector: back there, and not into the chat. */
-  private told = new AsyncLocalStorage<string[]>()
+  private told = new AsyncLocalStorage<Back>()
 
   /** The page as an assistant gets it. What is wrong with it is added to the rest of that. */
   private async sight(open: Open, wrong: string[], picture: boolean): Promise<{ head: string; body: string; image: Upload | null }> {
@@ -772,7 +794,7 @@ export class Assistants {
   }
 
   private say(boss: Account, text: string, bad = false) {
-    this.told.getStore()?.push(text)
+    this.told.getStore()?.notes.push(text)
     this.m.store.note({ account: boss.id, kind: bad ? 'error' : 'info', text })
     this.onSay(text, bad)
     this.m.onChange()
@@ -781,7 +803,7 @@ export class Assistants {
   /** Puts what was asked for in the assistant's chat. */
   private async answer(open: Open, text: string, head = RESULT) {
     const back = this.told.getStore()
-    if (back) back.push(text.replaceAll('MM> ', ''))
+    if (back) back.notes.push(text.replaceAll('MM> ', ''))
     else await this.tell(open, head + text)
   }
 
@@ -818,7 +840,7 @@ export class Assistants {
     const { m } = this, { boss } = open, stop = open.stops, stopped = () => stop !== open.stops, scope = this.state(boss.id)?.team ?? ''
     const say = (text: string) => this.say(boss, text)
     if (verb === 'unknown') throw new Error(`Perintah "${who}" tidak ada. Tulis MM> bantuan untuk daftarnya`)
-    if (verb === 'batal') { open.stops++; open.steps = []; this.tasks.cancelBroadcast(boss.id); return say('Pengiriman dihentikan') }
+    if (verb === 'batal') { open.stops++; open.steps = []; this.mail.cancel(boss.id); this.tasks.cancelBroadcast(boss.id); return say('Pengiriman dihentikan') }
     if (verb === 'tambah') {
       if (!who || m.store.accounts.some((a) => a.name.toLowerCase() === who.toLowerCase())) throw new Error(who ? `Akun "${who}" sudah ada` : 'Nama akun barunya kosong')
       const made = m.add(who.slice(0, 40))
@@ -827,6 +849,11 @@ export class Assistants {
     }
     if (verb === 'pulihkan') { await m.restore(who); return say(`${who} dipulihkan`) }
     if (verb === 'bantuan') return this.answer(open, HELP)
+    if (verb === 'teks') {
+      const file = this.file(who), { text: words, total, next } = this.files.words(file, Number(/\d+/.exec(text)?.[0] ?? 0), 15_000)
+      return this.answer(open, `${JSON.stringify({ berkas: file.name, total, terpotong: next !== null, ...(next !== null ? { berikutnya: next } : {}), sha256: file.sha256 })}\n${words}`)
+    }
+    if (verb === 'terima') { this.hand(open, this.file(who)); return this.answer(open, `${this.file(who).name} dilampirkan ke chatmu setelah jawabanmu ini selesai. Akhiri dulu jawabannya`) }
     if (verb === 'daftar') {
       const pool = this.pool(boss), teams = m.store.settings.teams.filter((t) => (!scope || t === scope) && pool.some((a) => a.teams?.includes(t))), rest = pool.filter((a) => !a.teams)
       return this.answer(open, [`daftar ${pool.length} akun:`, ...teams.map((t) => `Kelompok ${t}: ${brief(pool.filter((a) => a.teams?.includes(t)).map((a) => a.name))}`),
@@ -839,8 +866,20 @@ export class Assistants {
     // An order for a broadcast may name files after the accounts.
     const [to, ...attached] = verb === 'broadcast' ? who.split(/\s+\+\s*/) : [who]
     const team = this.meant(to || (verb === 'status' ? 'semua' : ''), boss)
+    if (verb === 'ambil') {
+      if (team.length > 1 || !text) throw new Error('Tulis satu akun dan nama berkasnya')
+      const f = await this.parcels.fetch(team[0].id, text)
+      m.store.note({ account: team[0].id, kind: 'info', text: `Berkas ${f.name} diambil untuk ${boss.name}` })
+      return this.answer(open, JSON.stringify({ ok: true, file_id: f.id, berkas: f.name, ukuran: f.size, sha256: f.sha256, dari: team[0].name }))
+    }
     if (verb === 'status') {
       const login = { in: 'login', out: 'perlu login', blocked: 'dibatasi Meta', unknown: 'belum dicek' }, view = new Map(m.view().map((v) => [v.id, v]))
+      // One look at a few accounts has to be proof enough; of many only what fits on a line.
+      if (team.length <= 5) return this.answer(open, team.map((a) => {
+        const v = view.get(a.id)
+        return JSON.stringify({ akun: a.name, login: login[a.login], kelompok: a.teams ?? [], sibuk: !!v?.busy, menunggu_izin: !!v?.waiting, auto_approve: a.autoApprove, terakhir_dibaca: ((t) => (t ? new Date(t).toISOString() : null))(Math.max(v?.checkedAt ?? 0, v?.lookedAt ?? 0)), kuota_terpakai: a.usage?.weekly ?? null,
+          tugas: this.mail.active(a.id).map((l) => ({ id_pesan: l.id, judul: l.title, status: l.state, sejak: new Date(l.changed).toISOString(), ...(l.room ? { ruang: l.room } : {}), ...(l.by !== boss.id ? { dari: m.store.account(l.by)?.name } : {}) })) })
+      }).join('\n'))
       return this.answer(open, 'status:\n' + team.map((a) => [a.name, a.teams && `kelompok ${a.teams.join(' dan ')}`, login[a.login], view.get(a.id)?.busy && 'sedang bekerja', a.autoApprove && 'auto approve', a.usage?.weekly !== undefined && `kuota terpakai ${a.usage.weekly}%`].filter(Boolean).join(', ')).join('\n'))
     }
     if (verb === 'broadcast') {
@@ -848,15 +887,24 @@ export class Assistants {
       const files = attached.flatMap((x) => x.split(',')).filter((x) => x.trim()).map((x) => this.file(x).id)
       const able = team.filter((a) => (a.login !== 'out' && a.login !== 'blocked') || m.store.hasPending(a.id)), left = team.length - able.length
       if (!able.length) throw new Error('Semua akun tujuannya perlu login dulu')
+      const back = this.told.getStore()
+      if (back) {
+        // Through the connector it is told how it went for every account, not that it was begun.
+        const { went, go, wait } = this.begin(boss, able, text, back)
+        const post = async (some: typeof go) => {
+          const done = await this.tasks.startBroadcast(some.map((x) => x.a.id), text, files, boss.id)
+          for (const { a, l } of some) { const i = done.items.find((x) => x.id === a.id); this.ended(l, i?.state ?? 'failed', i?.reason) }
+        }
+        for (const x of wait) this.later(x.l, () => post([x]))
+        if (go.length) await post(go).catch((e: Error) => { for (const { l } of go) this.ended(l, 'failed', e.message); throw e })
+        return this.report(back, [...went, ...team.filter((a) => !able.includes(a)).map((a): Went => ({ a, code: 'ACCOUNT_NOT_LOGGED_IN', why: 'Perlu login dulu' }))])
+      }
       this.inbox.asks(boss.id, able.map((a) => a.id), text)
       const done = this.tasks.startBroadcast(able.map((a) => a.id), text, files, boss.id)
       const ended = done.then(({ items }) => {
         const name = (i: { id: string }) => m.store.account(i.id)?.name ?? '?', sent = items.filter((i) => i.state === 'sent'), bad = items.filter((i) => i.state !== 'sent')
         return { bad: bad.length, text: [sent.length && `Terkirim ke ${brief(sent.map(name))}`, bad.length && `TIDAK terkirim ke ${bad.slice(0, 10).map((i) => `${name(i)} (${i.state === 'cancelled' ? 'dihentikan' : i.reason ?? i.state})`).join(', ')}${bad.length > 10 ? ` dan ${bad.length - 10} lagi` : ''}`, left && `${left} dilewati karena perlu login`].filter(Boolean).join('. ') }
       })
-      // Through the connector it is told how it went, not that it was begun.
-      const back = this.told.getStore()
-      if (back) { const how = await ended; if (how.bad) throw new Error(how.text); back.push(how.text); return }
       void ended.then((how) => { if (how.bad && stop === open.stops && ++open.notices <= NOTICES) return this.answer(open, how.text, FAILED) }).catch((e: Error) => this.say(boss, e.message, true))
       return say(`Broadcast ke ${able.length} akun${left ? `, ${left} dilewati karena perlu login` : ''}`)
     }
@@ -883,9 +931,10 @@ export class Assistants {
       return say(`Auto approve ${names} ${on ? 'dinyalakan' : 'dimatikan'}`)
     }
     if (verb === 'nama') {
-      if (team.length > 1 || !text) throw new Error('Ganti nama satu akun, dengan nama barunya')
-      m.change(team[0].id, { name: text })
-      return say(`${who} sekarang bernama ${text}`)
+      const name = shortName(text)
+      if (team.length > 1 || !name) throw new Error('Ganti nama satu akun, dengan nama barunya')
+      m.change(team[0].id, { name })
+      return say(`${who} sekarang bernama ${team[0].name}`)
     }
     if (verb === 'hapus') {
       // The login is kept aside, since Muse can misunderstand what it was asked.
@@ -912,33 +961,92 @@ export class Assistants {
     if (verb === 'chat' && !text) throw new Error(`Pesan untuk ${names} kosong`)
     // All out of sight: what is on the user's screen stays there. One account stays loaded, as more is often said to it.
     if (verb === 'chat' && alone && team.length === 1) await m.openScreen(team[0].id)
-    if (verb === 'chat') this.inbox.asks(boss.id, team.map((a) => a.id), text)
+    if (verb === 'chat') return this.chat(open, team, text, stopped)
+    // How many of the last messages, or one of them from a place on.
+    const [, count = '4', , from = '0'] = /^(\d+)?(\s*mulai\s*(\d+))?/i.exec(text) ?? [], last = Math.min(20, Math.max(1, Number(count))), skip = last === 1 ? Number(from) : 0
     const seen = new Map<string, string>(), failed: string[] = []
-    let sent = 0
     await this.many(team, async (a) => {
       if (stopped()) return void failed.push(`${a.name}: dihentikan, BELUM dikerjakan`)
       try {
         if (verb === 'lihat') {
           const chat = await readChat(m, a.id)
-          seen.set(a.id, `${a.name}:\n` + chat.messages.slice(-4).map((x) => `${x.role === 'user' ? 'Saya' : a.name}: ${cut(x.text, team.length > 1 ? 500 : 1200)}`).join('\n'))
-        } else if (verb === 'kuota') {
+          seen.set(a.id, `${a.name}:\n` + chat.messages.slice(-last).map((x) => `${x.role === 'user' ? 'Saya' : a.name}: ${cut(x.text.slice(skip), team.length > 1 ? 500 : last === 1 ? 6000 : 1200)}`).join('\n'))
+        } else {
           await this.tasks.measure(a.id)
           seen.set(a.id, `${a.name}: ${a.usage?.weekly !== undefined ? `${a.usage.weekly}% terpakai` : 'tidak terbaca'}${a.usage?.reset ? `, reset ${a.usage.reset}` : ''}`)
-        } else {
-          const got = await m.borrow(a.id, async (its) => {
-            const r = await deliver(m, its, text, stopped)
-            if (its.hidden && r.state === 'sent') await sleep(3000) // let it reach Muse before the page goes
-            return r
-          })
-          if (got.state === 'cancelled') return void failed.push(`${a.name}: dihentikan sebelum terkirim`)
-          if (got.state !== 'sent') throw new Error(got.reason ?? 'pesan gagal dikirim')
-          sent++
         }
       } catch (e) { failed.push(`${a.name}: ${(e as Error).message}`) }
     })
     if (seen.size) await this.answer(open, `${verb === 'lihat' ? 'isi chat' : 'kuota'}:\n` + team.flatMap((a) => seen.get(a.id) ?? []).join('\n\n'))
-    if (sent) say(team.length === 1 ? `Terkirim ke ${names}` : `Terkirim ke ${sent} dari ${team.length} akun`)
     if (failed.length) throw new Error(failed.slice(0, 5).join('. ') + (failed.length > 5 ? `. Dan ${failed.length - 5} lagi` : ''))
+  }
+
+  /**
+   * Gives each message its name and sorts out what is not to be sent now: what was sent already, and what has to wait until
+   * another room is done with the account. Only for the connector, where there is someone to tell.
+   */
+  private begin(boss: Account, team: Account[], text: string, back?: Back): { went: Went[]; go: { a: Account; l: Letter }[]; wait: { a: Account; l: Letter }[] } {
+    const went: Went[] = [], go: { a: Account; l: Letter }[] = [], wait: { a: Account; l: Letter }[] = []
+    for (const a of team) {
+      const w = { by: boss.id, room: back?.room ?? '', key: back?.key ?? '', account: a.id, text }, was = back && this.mail.same(w)
+      if (was) { went.push({ a, l: was.letter, ...(was.why === 'key' ? { why: was.letter.state === 'unsure' ? was.letter.why : 'Sudah dikirim dengan kunci ini, jadi tidak dikirim lagi' } : { code: 'DUPLICATE_ACTIVE', why: 'Pesan yang hampir sama masih dikerjakan, jadi tidak dikirim lagi. Tunggu balasannya, atau pakai kunci lain kalau memang perlu dua kali' }) }); continue }
+      const held = back && this.mail.holder(a.id, boss.id, back.room), l = this.mail.add(w, held ? 'queued' : 'sending')
+      this.inbox.asks(boss.id, [a.id], text, l.id)
+      went.push({ a, l, ...(held ? { why: `Menunggu ${held.id} dari ${held.room ? `ruang ${held.room}` : 'ruang lain'} selesai, lalu dikirim sendiri` } : {}) })
+      ;(held ? wait : go).push({ a, l })
+    }
+    return { went, go, wait }
+  }
+
+  /** Goes when it is its turn, long after the call it came with has been answered. */
+  private later(l: Letter, post: () => Promise<unknown>) {
+    void this.mail.turn(l.id).then((mine) => (mine ? post() : this.inbox.unasked(l.id))).catch((e: Error) => this.ended(l, 'failed', e.message))
+  }
+
+  private ended(l: Letter, state: Outcome['state'], why = '') {
+    this.mail.set(l.id, state === 'sent' || state === 'unsure' || state === 'cancelled' ? state : 'failed', why)
+    // One that may have arrived may still be answered.
+    if (state !== 'sent' && state !== 'unsure') this.inbox.unasked(l.id)
+  }
+
+  /** One line for all that went alike, so that many accounts do not make a long answer. */
+  private report(back: Back, went: Went[]) {
+    const lines = new Map<string, Record<string, string>>()
+    for (const { a, l, code, why } of went) {
+      const status = l?.state ?? 'failed', ok = !code && !['failed', 'unsure', 'cancelled'].includes(status)
+      if (!ok && code !== 'DUPLICATE_ACTIVE') back.bad = true
+      const detail = why ?? l?.why, head = JSON.stringify({ ok, status, ...(ok ? {} : { error_code: code ?? codeOf(new Error(detail)) }), ...(detail ? { detail } : {}) })
+      lines.set(head, { ...lines.get(head), [a.name]: l?.id ?? '' })
+    }
+    for (const [head, ids] of lines) back.notes.push(`${head.slice(0, -1)},"message_id":${JSON.stringify(ids)}}`)
+  }
+
+  private async chat(open: Open, team: Account[], text: string, stopped: () => boolean) {
+    const { boss } = open, back = this.told.getStore(), { went, go, wait } = this.begin(boss, team, text, back)
+    const post = ({ a, l }: { a: Account; l: Letter }) => this.many([a], async () => {
+      const got = stopped() ? { state: 'cancelled' as const, reason: 'Dihentikan, BELUM dikerjakan' } : await this.m.borrow(a.id, async (its) => {
+        const r = await deliver(this.m, its, text, stopped)
+        if (its.hidden && r.state === 'sent') await sleep(3000) // let it reach Muse before the page goes
+        return r
+      }).catch((e: Error): Outcome => ({ state: 'failed', reason: e.message }))
+      this.ended(l, got.state, got.reason)
+    })
+    for (const x of wait) this.later(x.l, () => post(x))
+    await Promise.all(go.map(post))
+    const bad = go.filter(({ l }) => ['failed', 'unsure', 'cancelled'].includes(l.state)), sent = go.length - bad.length
+    const names = team.length > 3 ? `${team.length} akun` : team.map((a) => a.name).join(', ')
+    if (sent) { const said = team.length === 1 ? `Terkirim ke ${names}` : `Terkirim ke ${sent} dari ${team.length} akun`; if (back) this.m.store.note({ account: boss.id, kind: 'info', text: said }); else this.say(boss, said) }
+    if (back) return this.report(back, went)
+    if (bad.length) throw new Error(bad.slice(0, 5).map(({ a, l }) => `${a.name}: ${l.why ?? 'pesan gagal dikirim'}`).join('. ') + (bad.length > 5 ? `. Dan ${bad.length - 5} lagi` : ''))
+  }
+
+  /** Puts a file in the assistant's own chat, once it is done with the answer it is giving now. */
+  private hand(open: Open, file: { id: string; name: string; from?: string }) {
+    const { m } = this, { tab } = open.live
+    void (async () => {
+      for (const from = Date.now(); Date.now() - from < 300_000; await sleep(1000)) if (!(await m.chrome.run<Probe>(tab, SCRIPTS.probe).catch(() => null))?.busy) break
+      await this.tell(open, RESULT + `berkas ${file.name}${file.from ? ` dari ${file.from}` : ''} terlampir. Teruskan seperti yang saya minta tadi.`, [this.files.load(file.id)])
+    })().catch((e: Error) => this.say(open.boss, `${file.name} tidak bisa dilampirkan: ${e.message}`, true))
   }
 
   private running = 0

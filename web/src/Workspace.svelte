@@ -115,7 +115,6 @@
       <div class="bar">
         {#if !current.window}<span class="pair">{#each [['back', '←', 'Kembali'], ['forward', '→', 'Maju'], ['reload', '↻', 'Muat ulang'], ['home', '⌂', 'Halaman utama Muse']] as [where, sign, label]}<button class="bare icon" aria-label={label} title={label} onclick={() => ask('screen/go', { id, to: where })}>{sign}</button>{/each}</span>{/if}
         <h1>{current.name}</h1>
-        <label class="auto"><input class="switch" type="checkbox" role="switch" checked={current.autoApprove} onchange={(e) => ask('account/change', { id, autoApprove: e.currentTarget.checked })} />Auto approve</label>
         <span class="gap"></span>
         {#if current.usage?.weekly !== undefined}<span class="soft" title="Dibaca {when(current.usage.at)}{current.usage.reset ? `, reset ${current.usage.reset}` : ''}. Diperbarui sendiri">Kuota terpakai {current.usage.weekly}%</span>{/if}
       </div>
@@ -155,7 +154,7 @@
   footer { display: flex; align-items: center; justify-content: space-between; padding: 6px 12px 6px 6px; border-top: 1px solid var(--line); font-size: 13px } .none { padding: 14px 8px }
   section { display: flex; flex-direction: column; min-height: 0 }
   .bar { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 6px 12px; border-bottom: 1px solid var(--line); flex-wrap: wrap } .bar > * { flex: none } .bar button { min-height: 32px; padding: 0 11px } .gap { flex: 1 !important }
-  .bar h1 { font-size: 16px; padding: 0 4px } .icon { width: 32px; padding: 0 !important; font-size: 17px } .auto { display: flex; align-items: center; gap: 9px; min-height: 36px; padding: 0 10px; border-radius: 6px; color: var(--soft); cursor: pointer; user-select: none } .auto:hover { background: var(--hover); color: var(--ink) } .pair { display: flex; gap: 8px } .bar .pair { gap: 0 }
+  .bar h1 { font-size: 16px; padding: 0 4px } .icon { width: 32px; padding: 0 !important; font-size: 17px } .pair { display: flex; gap: 8px } .bar .pair { gap: 0 }
   .prompts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line) }
   .prompts { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-block: 6px } .prompts button { flex: none; min-height: 28px; padding: 0 10px; font-size: 13px }
   .empty { margin: auto; padding: 32px; justify-items: center; text-align: center } .empty h2 { font-size: 20px }

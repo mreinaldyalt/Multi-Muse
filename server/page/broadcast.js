@@ -18,7 +18,10 @@
     var s = window.getComputedStyle(el);
     return s.display !== 'none' && s.visibility !== 'hidden';
   }
-  function visible(el) { return shown(el, 40, 10); }
+  // What is said in the chat, a file in it and the editor such a file opens in: nothing there is ever typed into or pressed,
+  // however much a button there may talk of sending.
+  var TALK = '[class*="group/msg"], [data-message-author-role], [data-testid^="hatch-chat-file-card-"], [data-testid^="hatch-file-editor"]';
+  function visible(el) { return shown(el, 40, 10) && !el.closest(TALK); }
 
   // Without a labelled match, the visible editor lowest on screen is the chat box.
   function lowest(selector) {
@@ -54,9 +57,10 @@
   }
   function norm(x) { return (x || '').replace(/\s+/g, ' ').trim(); }
   function enabled(b) { return !b.disabled && b.getAttribute('aria-disabled') !== 'true'; }
+  function buttonsIn(scope) { return Array.prototype.filter.call(scope.querySelectorAll(BUTTONS), function (b) { return !b.closest(TALK); }); }
   function label(b) {
     return ['aria-label', 'title', 'data-testid', 'name'].map(function (a) { return b.getAttribute(a) || ''; })
-      .join(' ').concat(' ', b.textContent || '').toLowerCase();
+      .join(' ').concat(' ', (b.textContent || '').trim().slice(0, 40)).toLowerCase();
   }
   function scopesAround(comp, depth) {
     var scopes = [];
@@ -67,11 +71,22 @@
     return scopes;
   }
 
+  // Muse shows a box before its own code is there; what is typed into that one is lost, and so is what is typed while the
+  // conversation is still being put in place. Should its marks ever change, some waiting has to do.
+  function settled(comp) {
+    if (!comp.hasAttribute('data-hatch-composer-prehydration-input')) return true;
+    var now = Date.now(), was = window.__museSettled || (window.__museSettled = { first: now, since: now });
+    var alive = Object.keys(comp).some(function (k) { return k.indexOf('__react') === 0; });
+    var count = document.querySelectorAll('[class*="group/msg"]').length;
+    if (was.comp !== comp || was.count !== count || was.alive !== alive) { was.comp = comp; was.count = count; was.alive = alive; was.since = now; }
+    return now - was.since >= (alive ? 1500 : 12000);
+  }
+
   function sendState(comp) {
     var scopes = comp ? scopesAround(comp, 6) : [document];
     var disabled = false;
     for (var s = 0; s < scopes.length; s++) {
-      var buttons = scopes[s].querySelectorAll(BUTTONS);
+      var buttons = buttonsIn(scopes[s]);
       for (var i = 0; i < buttons.length; i++) {
         var b = buttons[i], l = label(b);
         if (!(/send|kirim/.test(l) || b.getAttribute('type') === 'submit') || !shown(b, 1, 1)) continue;
@@ -87,7 +102,7 @@
     if (step === 'detect') {
       var c = composer();
       out.state = 'unknown';
-      if (c && !c.disabled && !c.readOnly && c.getAttribute('aria-disabled') !== 'true') out.state = 'composer';
+      if (c && !c.disabled && !c.readOnly && c.getAttribute('aria-disabled') !== 'true') out.state = settled(c) ? 'composer' : 'loading';
       else if (isLogin()) out.state = 'login';
 
     } else if (step === 'insert') {
@@ -268,7 +283,7 @@
     var other = /send|kirim|submit|voice|suara|mic|chat|obrolan|percakapan|room|ruang/;
     var icon = null;
     for (var s = 0; s < scopes.length; s++) {
-      var buttons = scopes[s].querySelectorAll(BUTTONS);
+      var buttons = buttonsIn(scopes[s]);
       for (var i = 0; i < buttons.length; i++) {
         var b = buttons[i], l = label(b).trim();
         if (!visible(b) && !shown(b, 16, 16)) continue;
@@ -287,7 +302,7 @@
     var list = document.querySelectorAll('[role="menuitem"],[role="option"],li,button,[role="button"]');
     for (var i = 0; i < list.length; i++) {
       var l = label(list[i]);
-      if (list[i] !== except && wanted.test(l) && !/camera|kamera|drive|remove|hapus/.test(l) && shown(list[i], 24, 16)) return list[i];
+      if (list[i] !== except && !list[i].closest(TALK) && wanted.test(l) && !/camera|kamera|drive|remove|hapus/.test(l) && shown(list[i], 24, 16)) return list[i];
     }
     return null;
   }
@@ -409,7 +424,7 @@
     var best = null, bestScore = -1, disabledSeen = false;
     var excluded = /remove|hapus|delete|close|tutup|attach|upload|unggah|lampiran|microphone|voice|suara|dictat|model|tools|alat|search|cari|plus|tambah|emoji|sticker|stop|berhenti|cancel|batal/;
     for (var s = 0; s < scopes.length; s++) {
-      var buttons = scopes[s].querySelectorAll(BUTTONS);
+      var buttons = buttonsIn(scopes[s]);
       for (var i = 0; i < buttons.length; i++) {
         var b = buttons[i], l = label(b);
         if (excluded.test(l)) continue;
@@ -445,6 +460,7 @@
     var needle = lower(args.needle);
     var current = lower(comp ? textOf(comp) : '');
     out.composerPresent = !!comp;
+    out.length = current.length;
     out.composerClear = !!comp && current === '';
     out.composerHasText = !!comp && needle !== '' && current.indexOf(needle) >= 0;
     out.composerTextGone = !!comp && (needle === '' || current.indexOf(needle) < 0);

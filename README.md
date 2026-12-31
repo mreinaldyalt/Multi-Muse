@@ -93,6 +93,10 @@ Lalu pilih, per asisten, akun mana yang balasannya boleh ia baca. Sisanya dikerj
 - Asisten membukanya saat Anda minta, misalnya "cek balasan akun3 soal jadwal". Untuk terus mengawasi, minta "pantau akun3 soal jadwal"; ia dibangunkan hanya kalau ada yang cocok.
 - Setelah tersambung, asisten juga menerima alat untuk menyuruh akun lain dan memakai browser langsung, jadi tidak ada baris `MM>` di chatnya. Chat asisten harus terbuka di program ini. Setelah membaca halaman web, ia hanya bisa mengirim pesan ke akun yang Anda sebut namanya.
 - Jumlah akun tidak dibatasi. Akun ditengok bergiliran di latar bersama giliran auto approve, hanya beberapa sekaligus sesuai RAM yang kosong. Akun yang baru disuruh asisten didahulukan, dan akun yang sedang terbuka dibaca langsung. Komputer harus tetap menyala.
+- Jawaban panjang dibaca per bagian sampai utuh. Berkas yang dilampirkan akun lain bisa diambil: "ambil laporan.md dari akun3".
+- **Pesan antar akun** di halaman yang sama menampilkan jalannya tiap pesan. Yang diam 10 menit tanpa tanda bekerja ditandai macet.
+- Kalau dua chat asisten menyuruh akun yang sama, yang kedua mengantre sampai yang pertama dibalas, lalu terkirim sendiri.
+- Akun yang dilepas langsung tidak bisa dibaca asisten lagi, termasuk balasan lamanya. Yang dipasang lagi dibaca mulai dari yang baru.
 - Kunci dibuat di komputer Anda, berbeda untuk tiap asisten, dan tersimpan terkunci di `data/`. Kunci tidak ada di unduhan program ini.
 - **Putuskan** hanya berlaku di program ini. Kotaknya bisa dihapus di dashboard Cloudflare, bernama `multi-muse-kotak`.
 
@@ -103,7 +107,7 @@ baru dipakai, dan tiap 6 jam untuk yang lain (bisa diubah di Pengaturan).
 
 ## Auto approve
 
-**Pengaturan > Auto approve semua akun** menyalakannya sekaligus. Akun yang tertutup dicek bergiliran di latar tanpa membuka
+**Sinkronisasi > Auto approve** menyalakannya untuk semua akun, per akun, atau langsung untuk tiap akun baru. Akun yang tertutup dicek bergiliran di latar tanpa membuka
 jendela. Berapa akun sekaligus tergantung RAM yang kosong, dan lamanya satu putaran tertulis di sana.
 Izin di akun yang belum kena giliran menunggu sampai gilirannya. Untuk persetujuan langsung, buka akunnya.
 

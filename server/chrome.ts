@@ -123,6 +123,7 @@ export class Chrome {
     const other = this.other ??= new Chrome(this.userData + '-latar')
     other.targets = this.targets
     other.shared = this.shared
+    other.onDownload = (method, params) => this.onDownload(method, params)
     other.onChange = (kind, target) => this.onChange(kind === 'gone' ? 'behind' : kind, target)
     await this.endBehind()
     // Left by a run that was cut off.
@@ -189,6 +190,8 @@ export class Chrome {
   onKey: (n: number) => void = () => {}
   /** Gives an order to the helper and waits a little for the answer. */
   async window(order: string, answer?: string): Promise<string[] | null> {
+    // It takes a moment to start, the first time even to be built; a window that comes meanwhile would never be known to it.
+    if (!this.helper && this.helping) await this.helping
     if (!this.helper) return null
     const said = answer ? new Promise<string[] | null>((done) => { this.heard.set(answer, done); setTimeout(() => done(null), 2000) }) : []
     if (order) this.helper.stdin!.write(order + '\n')
@@ -201,6 +204,7 @@ export class Chrome {
   async idle(): Promise<number> { const n = ++this.asked; return Number((await this.window(`idle ${n}`, `idle ${n}`))?.[0]) || 0 }
   /** Keeps the window of a new, still empty page above the others. */
   async floatWindow(targetId: string) {
+    if (this.helping) await this.helping
     if (!this.helper) return
     const known = this.window('', 'floated ' + targetId)
     await this.page(targetId, 'Runtime.evaluate', { expression: `document.title=${JSON.stringify('mf:' + targetId)}` })
@@ -208,6 +212,7 @@ export class Chrome {
   }
   /** Lets the helper know which window a new, still empty page is in. */
   async nameWindow(targetId: string) {
+    if (this.helping) await this.helping
     if (!this.helper) return
     const known = this.window('', 'named ' + targetId)
     const title = (text: string) => this.page(targetId, 'Runtime.evaluate', { expression: `(()=>{const was=document.title;document.title=${JSON.stringify(text)};return was})()`, returnByValue: true })
@@ -216,7 +221,9 @@ export class Chrome {
     if (was && !was.startsWith('mm:')) await title(was)
   }
 
-  private async hideWindows(joining: boolean) {
+  private helping: Promise<void> | null = null
+  private hideWindows(joining: boolean): Promise<void> { return this.helping = this.help(joining).finally(() => { this.helping = null }) }
+  private async help(joining: boolean) {
     try {
       const exe = await tool(join(this.userData, '..', 'alat'), 'hide.cs', 'sembunyi')
       const { processInfo } = await this.send('SystemInfo.getProcessInfo') as { processInfo: { type: string; id: number }[] }
@@ -388,6 +395,7 @@ export class Chrome {
       else w.done(m.result)
       return
     }
+    if (m.method === 'Browser.downloadWillBegin' || m.method === 'Browser.downloadProgress') return this.onDownload(m.method, m.params)
     if (m.sessionId && m.method) {
       const page = this.pageOf.get(m.sessionId)
       if (page) this.onPage(page, m.method, m.params)
@@ -405,11 +413,15 @@ export class Chrome {
       this.own.delete(m.params.targetId)
       this.sessions.delete(m.params.targetId)
       this.ears.delete(m.params.targetId)
+      this.answers.delete(m.params.targetId)
       if (gone) this.onChange('targets', gone)
     } else if (m.method === 'Target.detachedFromTarget') {
       this.sessions.delete(m.params.targetId)
     }
   }
+
+  /** What Chrome tells of downloads, where it was asked to; see downloads.ts. */
+  onDownload: (method: string, params: any) => void = () => {}
 
   /** What a page reports by itself; null stops listening. */
   listen(targetId: string, ear: ((method: string, params: any) => void) | null) {
@@ -426,6 +438,8 @@ export class Chrome {
     else choosers.delete(targetId)
     if (take || !this.picking.has(targetId)) await this.page(targetId, 'Page.setInterceptFileChooserDialog', { enabled: !!take })
   }
+  /** Pages the program works on while the user looks at them: a question the page itself puts up is answered at once. */
+  readonly answers = new Set<string>()
   /** Addresses a page wanted to open in a new tab; see page/popup.js. */
   onHanded: (targetId: string, url: string) => void = () => {}
   private onPage(targetId: string, method: string, params: any) {
@@ -434,6 +448,10 @@ export class Chrome {
     if (method === 'Page.javascriptDialogOpening' && params.type === 'prompt' && params.message.startsWith(HANDED)) {
       void this.page(targetId, 'Page.handleJavaScriptDialog', { accept: true }).catch(() => {})
       this.onHanded(targetId, params.message.slice(HANDED.length))
+    } else if (method === 'Page.javascriptDialogOpening' && this.answers.has(targetId)) {
+      // Left standing, it would hold up the page and with that everything else in its window.
+      const accept = params.type === 'alert' || params.type === 'beforeunload'
+      void this.page(targetId, 'Page.handleJavaScriptDialog', { accept }).catch(() => {})
     } else if (method === 'Target.attachedToTarget') this.workers.get(targetId)?.(params)
     else this.ears.get(targetId)?.(method, params)
   }

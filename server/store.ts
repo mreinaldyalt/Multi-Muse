@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import type { Sealed, Vault } from './vault.ts'
 import type { Account, Cookie, LogEntry, Settings, Usage } from './types.ts'
 
-const DEFAULTS: Settings = { pace: 'balanced', sleepAfter: 10, theme: 'system', quotaEvery: 6, atOnce: 0, resume: true, updateDownload: true, updateRestart: false, updateNotify: true, free: false, teams: [] }
+const DEFAULTS: Settings = { pace: 'balanced', sleepAfter: 10, theme: 'system', quotaEvery: 6, atOnce: 0, resume: true, approveNew: false, updateDownload: true, updateRestart: false, updateNotify: true, free: false, teams: [] }
 const KEPT = 300
 
 /** Everything the program remembers, as plain files in the data folder. */
